@@ -40,6 +40,9 @@ type CommandGuard struct {
 	ended   bool       // Finish was called
 	timer   bool       // flush will run
 
+	endRow  int // where the cursor was when atEndOfInput was called before, and what was to the left of it
+	endText string
+
 	unfinished    string // earlier lines of a command that continues
 	statement     string // the lines so far of a statement that is not finished
 	statementAt   string // the prompt at which it began, if known
@@ -575,17 +578,35 @@ func (r *Recorder) WriteInput(data []byte) error {
 
 // atEndOfInput reports whether the line that was typed last is still at the cursor, whether the cursor is at something like a prompt while
 // nobody has entered that line, and whether a program fills the screen.
-func (g *CommandGuard) atEndOfInput() (lineOpen, atPrompt, program bool) {
+func (g *CommandGuard) atEndOfInput() (now endScreen) {
 	p := g.parser
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// The line must still be where it began. Otherwise the last key can only look as if it was there, as in "Delete it? Y/n: y". The
 	// prompt of a shell to the left of it says enough, also if it is another one than before, as after cd.
 	typed := p.started && p.line.String() != ""
-	lineOpen = typed && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits())
+	if keys := string(p.line.keys); !typed && strings.Contains(keys, "^U") && strings.Trim(keys, "^DU") == "" {
+		p.line.reset() // only endOfInput typed here. Otherwise the next Ctrl-D looks as if it could run a line that nobody knows.
+	}
+	now.lineOpen = typed && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits())
 	// Nobody types "yes" or a number as a command, so a shell that is still starting does not have to get it whole.
+	// After Ctrl-D, some shells list files and show the line again below them. Then an editor has the line, whatever the prompt looks like.
+	row, text := p.screen.cursorRow(), p.screen.upToCursor()
+	if typed && !now.lineOpen && !p.screen.fullScreen && !p.sensitive && text == g.endText && row > g.endRow {
+		// A question that is asked again can end in the same letter or word, as in "Delete it? Y/n" or "Wipe the host > web-02". So there must
+		// be a prompt to the left, and the line must have more than one word. Otherwise the session waits for the idle limit instead.
+		line := strings.TrimSpace(p.line.String())
+		left, same := cutLine(text, []rune(squeeze(line)))
+		now.lineOpen = same && looksLikePrompt(left) && strings.ContainsFunc(line, unicode.IsSpace)
+	}
+	g.endRow, g.endText = row, text
 	answer := visibleQuestion.MatchString(p.prompt.before) || strings.TrimSpace(p.prompt.before) == "" && earlyAnswer.MatchString(p.line.String())
-	return lineOpen, typed && (looksLikePrompt(p.screen.upToCursor()) || answer), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+	now.atPrompt = typed && (looksLikePrompt(text) || answer)
+	now.program = p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+	if left := strings.TrimRight(text, "?"); !p.sensitive && looksLikePrompt(left) && p.prompts.provesShell(left) {
+		now.marks = len(text) - len(left)
+	}
+	return now
 }
 
 // shellWaits reports whether a shell waits at its prompt, with nothing after it. A shell without a line editor has got the line, but does

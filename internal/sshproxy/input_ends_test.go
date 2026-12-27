@@ -185,3 +185,33 @@ func TestSingleKeyAtALabel(t *testing.T) {
 		})
 	}
 }
+
+// The script arrives before the shell has started, as on a busy host. Its last line has no line break, and must run once all the same. tcsh
+// answers Ctrl-D in a line with a list of files, and shows the line again, for ever.
+func TestLastLineInAShellThatStartsSlowly(t *testing.T) {
+	inEveryShell(t, func(t *testing.T, shell string) {
+		file := shortFile(t, "")
+		out, took := pipeParts(t, "sh -c 'sleep 1.7; exec "+shell+"'", 0, "echo x >> "+file)
+		if raw, _ := os.ReadFile(file); string(raw) != "x\n" || took >= idleLimit-time.Second {
+			t.Errorf("it ran %d times, %v:\n%q", strings.Count(string(raw), "x"), took, out)
+		}
+	})
+}
+
+// A program can throw away what was typed before it started to read. If it says nothing, it still has to learn that the input has ended.
+func TestCtrlDWasThrownAway(t *testing.T) {
+	for name, program := range map[string]string{
+		"reads a key":  "import os,sys,termios,time\ntime.sleep(2.5)\nold=termios.tcgetattr(0)\nnew=termios.tcgetattr(0); new[3]&=~termios.ICANON; termios.tcsetattr(0,termios.TCSAFLUSH,new)\nos.read(0,1)\ntermios.tcsetattr(0,termios.TCSADRAIN,old)\nprint('GOT'+'-all')\n",
+		"reads to EOF": "import sys,termios,time\ntime.sleep(2.5)\ntermios.tcflush(0,termios.TCIFLUSH)\nsys.stdin.read()\nprint('GOT'+'-all')\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			inEveryShell(t, func(t *testing.T, shell string) {
+				up := shortFile(t, program)
+				out, took := pipeParts(t, shell, 0, "python3 "+up+"\n")
+				if !strings.Contains(out, "GOT-all") || took >= idleLimit-time.Second {
+					t.Errorf("HANGS: %v\n%q", took.Round(100*time.Millisecond), out)
+				}
+			})
+		})
+	}
+}
