@@ -18,6 +18,9 @@ type integrity struct {
 	at      time.Time
 }
 
+// retryAfter is how long a check that could not finish counts. It says nothing about the file, so it must not raise an alarm for long.
+const retryAfter = time.Minute
+
 // ErrDamaged reports that SQLite found the database file damaged.
 var ErrDamaged = errors.New("the database file is damaged")
 
@@ -26,6 +29,9 @@ var ErrDamaged = errors.New("the database file is damaged")
 func (s *Store) Integrity(ctx context.Context, maxAge time.Duration) (known bool, err error) {
 	i := s.integrity
 	i.mu.Lock()
+	if i.err != nil && !errors.Is(i.err, ErrDamaged) {
+		maxAge = min(maxAge, retryAfter)
+	}
 	if i.known && time.Since(i.at) < maxAge {
 		defer i.mu.Unlock()
 		return true, i.err

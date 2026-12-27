@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -235,35 +234,9 @@ func bundleEvents(raw []byte) (events []audit.Event, err error) {
 		if strings.TrimSpace(lines.Text()) == "" {
 			continue
 		}
-		var record audit.SentinelRecord
-		if err := json.Unmarshal(lines.Bytes(), &record); err != nil {
-			return nil, err
-		}
-		ev, err := record.ToEvent()
+		ev, err := audit.ParseLine(lines.Bytes())
 		if err != nil {
 			return nil, err
-		}
-		// Nothing else may be on the line, such as a second "Action", because the hash does not cover that.
-		same := audit.ToSentinelRecord(ev)
-		same.SchemaVersion, same.Product, same.ProductVersion = record.SchemaVersion, record.Product, record.ProductVersion
-		var line bytes.Buffer
-		enc := json.NewEncoder(&line)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(same); err != nil {
-			return nil, err
-		}
-		if !bytes.Equal(bytes.TrimSpace(line.Bytes()), bytes.TrimSpace(lines.Bytes())) {
-			return nil, fmt.Errorf("the line of event %d has something in it that its hash does not cover", ev.Seq)
-		}
-		// Only DetailsJSON is a part of the hash.
-		ev.Details = nil
-		if ev.DetailsJSON != "" {
-			if err := json.Unmarshal([]byte(ev.DetailsJSON), &ev.Details); err != nil {
-				return nil, err
-			}
-		}
-		if len(record.Details)+len(ev.Details) > 0 && !reflect.DeepEqual(record.Details, ev.Details) {
-			return nil, fmt.Errorf("the details of event %d are not the ones that its hash is for", ev.Seq)
 		}
 		events = append(events, ev)
 	}

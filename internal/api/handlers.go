@@ -1594,6 +1594,21 @@ func tempDirBeside(dbPath string) string {
 	return filepath.Dir(dbPath)
 }
 
+// maxArchives is how many archives can exist at once. Each takes space on the disk of the database, and without space Sliprail cannot log.
+const maxArchives = 2
+
+// sendOrGiveUp sends a file, and gives up when the other side takes less than 1 MiB in the time it is allowed.
+func sendOrGiveUp(w http.ResponseWriter, file io.Reader, allowed time.Duration) {
+	conn := http.NewResponseController(w)
+	defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
+	for {
+		_ = conn.SetWriteDeadline(time.Now().Add(allowed))
+		if _, err := io.CopyN(w, file, 1<<20); err != nil {
+			return
+		}
+	}
+}
+
 func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {
 	if s.Audit == nil {
 		WriteError(w, http.StatusServiceUnavailable, "audit logger unavailable")
@@ -1602,6 +1617,11 @@ func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	sinceRaw := strings.TrimSpace(r.URL.Query().Get("since"))
 	untilRaw := strings.TrimSpace(r.URL.Query().Get("until"))
+	defer s.archives.Add(-1)
+	if s.archives.Add(1) > maxArchives {
+		WriteError(w, http.StatusTooManyRequests, "other archives are being made or downloaded. Try again when they are done")
+		return
+	}
 	// It can be large, and only at its end is it clear whether the log is intact. So it goes to a file first. That is beside the database,
 	// because /tmp can be in memory.
 	file, err := os.CreateTemp(tempDirBeside(s.Cfg.DBPath), ".sliprail-archive-*")
@@ -1657,7 +1677,7 @@ func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10)) // not in parts, because the next archive is another one
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, file)
+	sendOrGiveUp(w, file, 2*time.Minute)
 }
 
 func (s *Server) handleExportAudit(w http.ResponseWriter, r *http.Request) {

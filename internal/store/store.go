@@ -66,6 +66,8 @@ func Open(path string) (*Store, error) {
 		"PRAGMA busy_timeout = 5000;",
 		"PRAGMA journal_mode = WAL;",
 		"PRAGMA synchronous = NORMAL;",
+		// While others read, the write-ahead log grows, and SQLite never makes the file smaller by itself.
+		"PRAGMA journal_size_limit = 33554432;",
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -112,6 +114,10 @@ func openReaders(path string) (*sql.DB, error) {
 	}
 	readers.SetMaxOpenConns(maxReaders)
 	readers.SetMaxIdleConns(maxReaders)
+	if err := readers.Ping(); err != nil { // better now than at the first check of the audit log
+		_ = readers.Close()
+		return nil, fmt.Errorf("open %s a second time, to read: %w", path, err)
+	}
 	return readers, nil
 }
 

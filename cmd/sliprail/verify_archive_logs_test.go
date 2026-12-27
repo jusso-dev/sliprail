@@ -111,6 +111,18 @@ func TestForgedArchivesAreFound(t *testing.T) {
 		"a changed command in the window": {func(f []archiveFile) []archiveFile {
 			return lines(f, window, func(l []string) []string { l[2] = strings.ReplaceAll(l[2], "uptime", "reboot"); return l })
 		}, "hash mismatch"},
+		"other details in the window": {func(f []archiveFile) []archiveFile {
+			return lines(f, window, func(l []string) []string {
+				l[2] = strings.Replace(l[2], `"Details":{"command":"uptime`, `"Details":{"command":"reboot`, 1)
+				return l
+			})
+		}, "not as Sliprail wrote it"},
+		"other details in the log": {func(f []archiveFile) []archiveFile {
+			return lines(f, all, func(l []string) []string {
+				l[30] = strings.Replace(l[30], `"Details":{"command":"uptime`, `"Details":{"command":"reboot`, 1)
+				return l
+			})
+		}, "not as Sliprail wrote it"},
 		"text after the window": {func(f []archiveFile) []archiveFile {
 			return lines(f, window, func(l []string) []string { return append(l, "\nnot an event\n") })
 		}, "parse window-events.jsonl"},

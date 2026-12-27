@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +37,7 @@ type Server struct {
 
 	mux        *http.ServeMux
 	recordings recordingsUsage
+	archives   atomic.Int32 // archives of the audit log that are being made or sent
 	handler    http.Handler
 
 	setupMu    sync.Mutex // for what logWithoutAdministrator has written

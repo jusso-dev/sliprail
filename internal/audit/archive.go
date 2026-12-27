@@ -136,6 +136,10 @@ func (l *Logger) WriteSignedAuditArchive(ctx context.Context, w io.Writer, organ
 		return err == nil && !(hasSince && at.Before(sinceTime)) && !(hasUntil && at.After(untilTime))
 	}
 
+	l.verifyMu.RLock()
+	earlier := l.verified
+	l.verifyMu.RUnlock()
+
 	archive := &archiveWriter{zip: zip.NewWriter(w)}
 	chain := newChainVerifier(l.hmacKey)
 	var summary ArchiveWindowSummary
@@ -160,6 +164,9 @@ func (l *Logger) WriteSignedAuditArchive(ctx context.Context, w io.Writer, organ
 	})
 	if err != nil {
 		return fail(fmt.Errorf("write the events of the archive: %w", err))
+	}
+	if err := l.checkNotTruncated(ctx, chain, earlier); err != nil {
+		return fail(err)
 	}
 	verified := chain.result()
 	if !verified.Valid {

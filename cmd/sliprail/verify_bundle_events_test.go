@@ -165,7 +165,7 @@ func TestForgedEvidenceIsNoticed(t *testing.T) {
 		"the last ones":         {func(b *bundle) { b.commands = b.commands[:2]; b.events = slices.Delete(b.events, 5, 6) }, "2 commands, but there were 3"},
 		"no hash to go by":      {func(b *bundle) { b.events = slices.Delete(b.events, 6, 8); b.cast = []byte("{}\n") }, "no audit event says what the hash"},
 		"no start":              {func(b *bundle) { b.events = slices.Delete(b.events, 2, 3) }, "no audit event about the start"},
-		"details for people":    {func(b *bundle) { b.events[4].Details = map[string]any{"seq": 2.0, "command": "ls"} }, "not the ones that its hash is for"},
+		"details for people":    {func(b *bundle) { b.events[4].Details = map[string]any{"seq": 2.0, "command": "ls"} }, "its hash does not cover"},
 		"another summary":       {swap("README.txt", adam, dana), "README.txt is not what was exported"},
 		"another transcript":    {swap("transcript.txt", "payroll", "holiday"), "transcript.txt is not what was exported"},
 		"another header":        {swap("transcript.txt", olga, adam), "transcript.txt is not what was exported"},

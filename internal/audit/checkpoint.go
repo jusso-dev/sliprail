@@ -316,13 +316,9 @@ func VerifyCheckpointAgainstJSONLEach(cp Checkpoint, r io.Reader, hmacKey []byte
 		if line == "" {
 			continue
 		}
-		var row SentinelRecord
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			return CheckpointVerificationResult{}, fmt.Errorf("parse JSONL audit row: %w", err)
-		}
-		ev, err := row.ToEvent()
+		ev, err := ParseLine([]byte(line))
 		if err != nil {
-			return CheckpointVerificationResult{}, fmt.Errorf("normalise JSONL audit row seq %d: %w", row.Sequence, err)
+			return CheckpointVerificationResult{}, fmt.Errorf("parse JSONL audit row: %w", err)
 		}
 		if !v.step(ev) {
 			return v.finish(), nil

@@ -876,13 +876,9 @@ func VerifyJSONL(r io.Reader, hmacKey []byte) (VerificationResult, error) {
 		if line == "" {
 			continue
 		}
-		var rec SentinelRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return VerificationResult{}, fmt.Errorf("parse line %d: %w", lineNum, err)
-		}
-		ev, err := rec.ToEvent()
+		ev, err := ParseLine([]byte(line))
 		if err != nil {
-			return VerificationResult{}, fmt.Errorf("convert line %d: %w", lineNum, err)
+			return VerificationResult{}, fmt.Errorf("parse line %d: %w", lineNum, err)
 		}
 		if !v.step(ev) {
 			return v.result(), nil
@@ -918,13 +914,9 @@ func VerifyEventSubsetJSONL(r io.Reader, hmacKey []byte) (VerificationResult, er
 		if line == "" {
 			continue
 		}
-		var rec SentinelRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return VerificationResult{}, fmt.Errorf("parse line %d: %w", lineNum, err)
-		}
-		ev, err := rec.ToEvent()
+		ev, err := ParseLine([]byte(line))
 		if err != nil {
-			return VerificationResult{}, fmt.Errorf("convert line %d: %w", lineNum, err)
+			return VerificationResult{}, fmt.Errorf("parse line %d: %w", lineNum, err)
 		}
 		if ev.Seq < 1 {
 			res.Valid = false

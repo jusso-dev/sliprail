@@ -155,18 +155,15 @@ func (w *windowCheck) report(format string, args ...any) {
 
 // next returns the next event of the window file.
 func (w *windowCheck) next() (ev audit.Event, ok bool) {
-	for !w.unread && w.lines.Scan() {
+	// After many errors the rest does not matter, and a small ZIP can have billions of lines.
+	for !w.unread && w.errors < maxWindowErrors && w.lines.Scan() {
 		w.lineNo++
 		line := strings.TrimSpace(w.lines.Text())
 		if line == "" {
 			continue
 		}
-		var rec audit.SentinelRecord
-		err := json.Unmarshal([]byte(line), &rec)
-		if err == nil {
-			ev, err = rec.ToEvent()
-		}
-		if err != nil {
+		var err error
+		if ev, err = audit.ParseLine([]byte(line)); err != nil {
 			w.unread = true
 			w.report("parse window-events.jsonl: line %d: %v", w.lineNo, err)
 			return audit.Event{}, false
@@ -207,12 +204,14 @@ func (w *windowCheck) see(ev audit.Event) {
 		w.apart = true
 		w.report("window-events.jsonl completeness mismatch at index %d: got seq %d, expected seq %d for declared window", w.got-1, got.Seq, ev.Seq)
 	default:
-		w.compare(got, ev.EventHash)
+		w.compare(got, ev)
 	}
 }
 
-// compare works out the hash of an event of the window again. It must be the one that the verified log has for it.
-func (w *windowCheck) compare(got audit.Event, want string) {
+// compare works out the hash of an event of the window again. It must be the one that the verified log has for it. So must the signature,
+// which events from before signing was turned on do not have.
+func (w *windowCheck) compare(got, verified audit.Event) {
+	want := verified.EventHash
 	recomputed, err := audit.ComputeHash(got)
 	if err != nil ||
 		subtle.ConstantTimeCompare([]byte(recomputed), []byte(want)) != 1 ||
@@ -220,7 +219,7 @@ func (w *windowCheck) compare(got audit.Event, want string) {
 		w.report("window-events.jsonl seq %d hash mismatch against verified ledger", got.Seq)
 		return
 	}
-	if len(w.hmacKey) > 0 && subtle.ConstantTimeCompare([]byte(got.HMACSig), []byte(audit.ComputeHMAC(got.EventHash, w.hmacKey))) != 1 {
+	if len(w.hmacKey) > 0 && subtle.ConstantTimeCompare([]byte(got.HMACSig), []byte(verified.HMACSig)) != 1 {
 		w.report("window-events.jsonl seq %d HMAC signature mismatch", got.Seq)
 	}
 }
@@ -231,6 +230,10 @@ func (w *windowCheck) finish() {
 		if _, ok := w.next(); !ok {
 			break
 		}
+	}
+	if w.errors >= maxWindowErrors {
+		w.fail("window-events.jsonl has too many errors, and was not read to its end")
+		return
 	}
 	s := w.summary
 	if w.got != s.MatchedEvents {

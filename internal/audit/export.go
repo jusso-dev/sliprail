@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -108,6 +109,35 @@ func (r SentinelRecord) ToEvent() (Event, error) {
 		EventHash:   r.EventHash,
 		HMACSig:     r.HMACSignature,
 	}, nil
+}
+
+// ParseLine reads a line that ExportJSONL or an archive has. The hash of an event covers DetailsRawJson but not Details, and nothing says
+// which of two fields with the same name counts. So the line must be exactly the one that belongs to the event that the hash is for.
+// Otherwise someone could write something else into it, and the check would still pass.
+func ParseLine(line []byte) (Event, error) {
+	line = bytes.TrimSpace(line)
+	var record SentinelRecord
+	if err := json.Unmarshal(line, &record); err != nil {
+		return Event{}, err
+	}
+	ev, err := record.ToEvent()
+	if err != nil {
+		return Event{}, err
+	}
+	ev.Details = nil
+	ev = withDetails(ev)
+	same := ToSentinelRecord(ev)
+	same.SchemaVersion, same.Product, same.ProductVersion = record.SchemaVersion, record.Product, record.ProductVersion
+	var want bytes.Buffer
+	enc := json.NewEncoder(&want)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(same); err != nil {
+		return Event{}, err
+	}
+	if !bytes.Equal(bytes.TrimSpace(want.Bytes()), line) {
+		return Event{}, fmt.Errorf("the line of event %d is not as Sliprail wrote it: it has something in it that its hash does not cover, or another program has written the file again", ev.Seq)
+	}
+	return ev, nil
 }
 
 // ExportJSONL writes audit events in newline-delimited JSON format for Microsoft Sentinel and Wedgetail.

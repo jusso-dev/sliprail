@@ -883,6 +883,10 @@ paths:
       responses:
         "200":
           description: Signed audit ZIP archive
+        "409":
+          description: The audit log has been changed, so there is no archive of it
+        "429":
+          description: Two other archives are being made or downloaded
   /api/v1/audit/export:
     get:
       tags: [Audit Ledger]
