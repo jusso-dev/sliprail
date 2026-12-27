@@ -241,3 +241,33 @@ func TestCompliancePostureEndpointRBACScopedTokenAndLiveUpdates(t *testing.T) {
 		}
 	}
 }
+
+// A server that runs has read its key from a file already. The check must still say so, and look at who can open that file.
+func TestVaultKeyOfARunningServer(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "vault.key")
+	if err := os.WriteFile(file, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(keyFile string) compliance.PostureCheck {
+		cfg := &config.Config{DBPath: filepath.Join(filepath.Dir(file), "sliprail.db"), VaultKey: make([]byte, 32), VaultKeyFile: keyFile}
+		for _, c := range compliance.EvaluatePosture(context.Background(), cfg, nil, nil, "", "").Checks {
+			if c.ID == "vault.master_key" {
+				return c
+			}
+		}
+		t.Fatal("no check of the vault key")
+		return compliance.PostureCheck{}
+	}
+	if c := check(""); c.Status != "pass" || !strings.Contains(c.Summary, "SLIPRAIL_VAULT_KEY") {
+		t.Errorf("a key from the environment: %+v", c)
+	}
+	if c := check(file); c.Status != "pass" || !strings.Contains(c.Summary, file) {
+		t.Errorf("a key from a file: %+v", c)
+	}
+	if err := os.Chmod(file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(file); c.Status != "fail" {
+		t.Errorf("a key that others can read: %+v", c)
+	}
+}

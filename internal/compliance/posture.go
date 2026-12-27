@@ -143,14 +143,17 @@ func EvaluatePosture(ctx context.Context, cfg *config.Config, cfgErr error, live
 	}
 
 	// 4. Vault master key hygiene
-	if len(cfg.VaultKey) == 32 {
+	if len(cfg.VaultKey) == 32 && cfg.VaultKeyFile == "" {
 		add(PostureCheck{
 			ID:      "vault.master_key",
 			Status:  "pass",
 			Summary: "The key that encrypts stored secrets comes from SLIPRAIL_VAULT_KEY.",
 		})
 	} else {
-		keyPath := filepath.Join(filepath.Dir(dbPath), "vault.key")
+		keyPath := cfg.VaultKeyFile // a server that runs has read it already
+		if keyPath == "" {
+			keyPath = filepath.Join(filepath.Dir(dbPath), "vault.key")
+		}
 		if info, err := os.Lstat(keyPath); err == nil {
 			if !info.Mode().IsRegular() {
 				add(PostureCheck{

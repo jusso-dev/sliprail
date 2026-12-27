@@ -116,12 +116,16 @@ sliprail verify-audit --db ./data/sliprail.db      # or --file ./audit.jsonl
 sliprail verify-archive --file ./audit-q4.zip
 sliprail verify-bundle --file ./evidence.zip
 sliprail verify-checkpoint --checkpoint ./checkpoint.json --db ./data/sliprail.db
-sliprail transcript --file ./data/recordings/<session-id>.cast --out transcript.txt
+sliprail transcript --file ./session.cast --out transcript.txt      # a recording that you downloaded
 ```
 
 Check a file exactly as it was downloaded. If another program has written it again, such as `jq` or a SIEM, these commands refuse it, because each line has to be the one that Sliprail wrote.
 
-`transcript` needs `--db` and `SLIPRAIL_VAULT_KEY` (or `--vault-key-file`) for an encrypted recording. It does not need them for one that you downloaded from the console.
+A recording that you downloaded from the console is not encrypted. Those in the server's own folder are, so `transcript` needs the database and the vault key for them. The key comes from `SLIPRAIL_VAULT_KEY`, or from a file:
+
+```sh
+sliprail transcript --file ./data/recordings/<session-id>.cast --db ./data/sliprail.db --vault-key-file ./data/vault.key --out transcript.txt
+```
 
 `verify-bundle` checks the signatures of the audit events if `SLIPRAIL_AUDIT_HMAC_KEY` is set, or the variable that you name with `--hmac-key-env`. A recording over 128 MB is not in the bundle. Download it on its own, and add `--recording <file>` to check it too.
 

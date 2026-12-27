@@ -1447,8 +1447,16 @@ func runCLIHealthCheck(args []string, streams cliIO) int {
 			fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%dms\t%s\n", r.TargetName, r.Hostname, r.Port, st, r.LatencyMS, r.Summary)
 		}
 		_ = tw.Flush()
-		fmt.Fprintf(streams.Out, "\n%d of %d targets are ready, %d have a problem, %d of them another host key. %d are paused\n",
-			rep.Passed, rep.Checked, rep.Failed, rep.HostKeyDrift, rep.SkippedDisabled)
+		fmt.Fprintf(streams.Out, "\nReady: %d of %d", rep.Passed, rep.Checked)
+		for _, x := range []struct {
+			n    int
+			what string
+		}{{rep.Failed, "With a problem"}, {rep.HostKeyDrift, "With another host key"}, {rep.SkippedDisabled, "Paused, so not checked"}} {
+			if x.n > 0 {
+				fmt.Fprintf(streams.Out, ". %s: %d", x.what, x.n)
+			}
+		}
+		fmt.Fprintln(streams.Out)
 		if rep.NotChecked > 0 {
 			fmt.Fprintf(streams.Err, "warning: %d more were not checked, because one run has a limit\n", rep.NotChecked)
 		}

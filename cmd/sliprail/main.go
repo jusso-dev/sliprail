@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/jusso-dev/sliprail/internal/api"
@@ -888,6 +889,19 @@ func runTranscript(args []string) int {
 	return 0
 }
 
+// sizeText writes a number of bytes the way that people read it.
+func sizeText(n int64) string {
+	for _, u := range []struct {
+		size int64
+		name string
+	}{{1 << 30, "GB"}, {1 << 20, "MB"}, {1 << 10, "KB"}} {
+		if n >= u.size {
+			return fmt.Sprintf("%.1f %s", float64(n)/float64(u.size), u.name)
+		}
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
 func runDBStats(args []string) int {
 	fs := flag.NewFlagSet("db-stats", flag.ContinueOnError)
 	dbPath := fs.String("db", os.Getenv("SLIPRAIL_DB_PATH"), "Path to Sliprail SQLite database")
@@ -917,22 +931,21 @@ func runDBStats(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(stats)
 	} else {
-		fmt.Printf("Sliprail SQLite Storage & Table Diagnostics\n")
-		fmt.Printf("Database:       %s\n", stats.DBPath)
-		fmt.Printf("Schema Version: v%d | Journal: %s | Quick Check: %t\n", stats.SchemaVersion, stats.JournalMode, stats.IntegrityOK)
-		fmt.Printf("File Sizes:     db=%d bytes, wal=%d bytes, shm=%d bytes (pages=%d x %dB, freelist=%d)\n",
-			stats.DBBytes, stats.WALBytes, stats.SHMBytes, stats.PageCount, stats.PageSize, stats.FreelistCount)
-		fmt.Printf("Row Counts:     users=%d targets=%d credentials=%d requests=%d sessions=%d commands=%d audit_events=%d policies=%d tokens=%d\n",
-			stats.TableCounts["users"],
-			stats.TableCounts["targets"],
-			stats.TableCounts["credentials"],
-			stats.TableCounts["access_requests"],
-			stats.TableCounts["pam_sessions"],
-			stats.TableCounts["session_commands"],
-			stats.TableCounts["audit_events"],
-			stats.TableCounts["command_policies"],
-			stats.TableCounts["api_tokens"],
-		)
+		state := "not damaged"
+		if !stats.IntegrityOK {
+			state = "DAMAGED. Restore the latest backup that passed its check"
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintf(tw, "Database:\t%s (schema %d)\n", stats.DBPath, stats.SchemaVersion)
+		fmt.Fprintf(tw, "State:\t%s\n", state)
+		fmt.Fprintf(tw, "Size:\t%s, and %s of recent changes beside it\n", sizeText(stats.DBBytes), sizeText(stats.WALBytes))
+		for _, x := range [][2]string{
+			{"Users", "users"}, {"Targets", "targets"}, {"Credentials", "credentials"}, {"Requests", "access_requests"}, {"Sessions", "pam_sessions"},
+			{"Commands", "session_commands"}, {"Audit events", "audit_events"}, {"Command rules", "command_policies"}, {"API tokens", "api_tokens"},
+		} {
+			fmt.Fprintf(tw, "%s:\t%d\n", x[0], stats.TableCounts[x[1]])
+		}
+		_ = tw.Flush()
 	}
 	if !stats.IntegrityOK {
 		return 1
