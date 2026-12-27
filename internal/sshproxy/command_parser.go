@@ -576,9 +576,10 @@ func NewCommandParser() *CommandParser {
 			p.confirm()
 			return
 		}
-		was := p.unconfirmed
+		was, older := p.unconfirmed, len(p.waiting)
 		p.confirm()
-		if was != nil && len(p.waiting) == 0 && p.unconfirmed == nil {
+		if was != nil && len(p.waiting) == older && p.unconfirmed == nil {
+			was.again = true
 			p.unconfirmed = was // fish 4 writes out an abbreviation only now, before it goes to the next row
 		}
 	}
@@ -1849,6 +1850,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	if at := p.screen.cursor(); (!p.started || typed == "") && !p.screen.fullScreen && p.atShell(at) {
 		blankAt = at
 	}
+	kept := p.keptByOutput(prompt)
 	commands := p.enterLine()
 	if mayRunToo {
 		p.noEditorAt = promptKey(p.prompts.last)
@@ -1863,7 +1865,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	}
 	p.unconfirmed = nil
 	if canCheck && len(commands) < 2 {
-		p.unconfirmed = &enteredCommand{prompt: prompt, blank: typed == "" && keys == ""}
+		p.unconfirmed = &enteredCommand{prompt: prompt, blank: typed == "" && keys == "", kept: kept}
 		if wasExact {
 			p.unconfirmed.typed = squeeze(typed)
 		}
@@ -1971,8 +1973,27 @@ func (p *CommandParser) shellHas(line, keys string) bool {
 type enteredCommand struct {
 	prompt screenPos
 	logged string
-	blank  bool   // it was only Enter
-	typed  string // what was typed, if each key added a letter. Anything after it on the row was not typed.
+	blank  bool     // it was only Enter
+	typed  string   // what was typed, if each key added a letter. Anything after it on the row was not typed.
+	kept   []string // see keptByOutput
+	again  bool     // it has been compared once, when the shell said that it stopped reading
+}
+
+// keptByOutput returns the parts of a line that stay if another program writes now: what is to the left of the cursor, if the cursor is
+// inside the line, and the rows above it.
+func (p *CommandParser) keptByOutput(prompt screenPos) (kept []string) {
+	s := p.screen
+	row, ok := s.rowOf(prompt, s.cursorCol())
+	if !ok || s.fullScreen || row != s.lineStart() { // the search of fish has the cursor on a row of its own
+		return nil
+	}
+	if strings.TrimSpace(s.restFrom(s.row, s.cursorCol(), prompt, "", false).text) != "" {
+		kept = append(kept, squeeze(s.span(row, prompt.col, s.row, s.cursorCol())))
+	}
+	if row < s.row {
+		kept = append(kept, squeeze(s.span(row, prompt.col, s.row, 0)))
+	}
+	return kept
 }
 
 // isStillDrawn reports whether the shell has not finished with the last line that was entered. If someone presses Enter quickly, a
@@ -1992,6 +2013,12 @@ func (p *CommandParser) confirm() {
 	}
 	row, ok := p.screen.rowOf(was.prompt, p.screen.cols)
 	if !ok {
+		// fish 4 can show another prompt for the line that runs, so there is no telling where an abbreviation begins.
+		s := p.screen
+		if line := s.span(s.lineStart(), 0, s.lineEnd(), -1); was.again && was.prompt.isShell && s.first+s.lineStart() == was.prompt.row &&
+			strings.TrimSpace(line) != "" && !strings.Contains(squeeze(line), squeeze(was.logged)) {
+			p.waiting = append(p.waiting, ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{line}, prompt: was.prompt.before, ran: true, exposed: true})
+		}
 		return
 	}
 	text, start, col := "", p.screen.lineStart(), was.prompt.col
@@ -2013,7 +2040,8 @@ func (p *CommandParser) confirm() {
 		p.unconfirmed = was // a line of several rows is still being drawn
 		return
 	}
-	if (was.blank || isInterrupted(squeeze(text), was.typed) || strings.Contains(text, "\n") && strings.Contains(was.logged, "\n")) && !p.wasTyped(text) {
+	overwritten := slices.ContainsFunc(was.kept, func(left string) bool { return strings.HasPrefix(squeeze(text), left) })
+	if (was.blank || overwritten || isInterrupted(squeeze(text), was.typed) || strings.Contains(text, "\n") && strings.Contains(was.logged, "\n")) && !p.wasTyped(text) {
 		// Nobody typed the rest. It can be the output of a job in the background, a suggestion, or what fish shows while it searches.
 		p.waiting = append(p.waiting, ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{text}, prompt: was.prompt.before, ran: true, exposed: true})
 		return
