@@ -107,3 +107,32 @@ func TestBackupDoesNotUpdateTheDatabase(t *testing.T) {
 		t.Errorf("%d new tables, %d events", tables, events)
 	}
 }
+
+// The disk with the recordings is not mounted. The database was copied, but nobody may take that for a complete backup.
+func TestBackupWithProblemsIsNotLoggedAsFinished(t *testing.T) {
+	db, recordings := recordedSessions(t, make([]byte, 32))
+	entries, err := os.ReadDir(recordings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.Remove(filepath.Join(recordings, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, _, _ := backUp(t, db, filepath.Join(t.TempDir(), "backup")); code != 1 {
+		t.Fatalf("exit code %d", code)
+	}
+	st, err := store.OpenReadOnly(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	events, err := audit.NewLogger(st, nil).Query(context.Background(), audit.QueryFilter{Action: "backup.", Limit: 5}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Action != compliance.BackupFailed || !strings.Contains(events[0].Reason, "Is its disk mounted?") {
+		t.Errorf("the exit code was 1, but the audit log has %+v", events)
+	}
+}

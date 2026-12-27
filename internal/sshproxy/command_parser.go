@@ -108,7 +108,9 @@ type CommandParser struct {
 	ctrlX      bool               // the last key was Ctrl-X
 	escaped    bool               // Escape was pressed on its own on this line, as for the commands of vi
 	recalls    bool               // since then, a key may have put another command on the line
+	noEditorAt string             // the prompt of a shell that has shown that it has no line editor, as a key
 	forgotten  string             // typed since the last Enter, but taken by another program as far as anyone can tell
+	echoedText bool               // the terminal has shown the forgotten text, so a shell without a line editor may run it
 	inProgram  string             // typed in a program that fills the screen, since it last answered
 	early      []earlyLine        // lines that were entered before the host showed what they are for
 	lineBreaks int                // how often Enter was pressed without a line break from the host yet
@@ -278,6 +280,7 @@ func (p *CommandParser) watchEarly(finished bool) {
 				e.asked = false // that question came before this prompt
 			}
 			open[i].shownByShell = true
+			p.noEditorAt = "" // it draws the line itself
 			p.decide(open[i])
 			return
 		}
@@ -315,6 +318,7 @@ func (p *CommandParser) watchEarly(finished bool) {
 	if e := open[0]; !e.asked && strings.HasSuffix(shown, string(e.letters)) && hasName(p.prompts.last) {
 		ran.Command += confirmedNote
 		e.shownByShell = true
+		p.noEditorAt = ""
 		p.decide(e)
 	} else {
 		ran = ExtractedCommand{Command: unreadInput, hints: []string{rest}, unread: true, onlyIfFlagged: true}
@@ -516,6 +520,7 @@ type enteredLine struct {
 	row, scrolls int
 	text         string
 	atShell      bool
+	noEditor     bool // that shell has no line editor, as far as it has shown
 	fillsNext    bool // the shell may show another command after its next prompt
 	command      string
 }
@@ -801,7 +806,7 @@ func (p *CommandParser) echoed(now time.Time) bool {
 		if p.screen.fullScreen {
 			return waited >= fullScreenTimeout+2*p.reaction || p.shown().cursorLine == p.line.String()
 		}
-		if shown := p.shown(); reacted && quiet >= 4*echoQuiet && (shown.text != "" && shown.known || p.isBeforePrompt()) {
+		if shown := p.shown(); reacted && quiet >= 4*echoQuiet && (shown.text != "" && shown.known || p.isBeforePrompt() || p.noEditorAt != "" && p.isNotShownAgain()) {
 			return true // it shows something else, and will not change
 		}
 		return waited >= min(max(hiddenTimeout, 4*p.reaction), maxHiddenTimeout)
@@ -852,11 +857,14 @@ func (p *CommandParser) answered(now time.Time) bool {
 	return p.lastEnter.IsZero() || p.lastOutput.After(p.lastEnter) && now.Sub(p.lastOutput) >= echoQuiet
 }
 
-// enteredAtShell reports whether the last line was a command for a shell.
-func (p *CommandParser) enteredAtShell() bool {
+// waitsForPrompt reports whether the next line should wait until the shell has shown its prompt. That is only for a shell without a line
+// editor. It shows the line only once, so that must be after the prompt. Any other shell has turned off the echo of the terminal when it
+// gets Enter, and shows the next line itself, however early it comes. Half a second later the echo can be on again, and then the
+// password that was pasted for a command that is slow to ask would be on the screen, and in the recording.
+func (p *CommandParser) waitsForPrompt() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.entered.atShell && !p.started
+	return p.entered.noEditor && !p.started
 }
 
 // waitForAnswer waits a little for the host to finish the last command and show its prompt.
@@ -1362,11 +1370,28 @@ func (p *CommandParser) atAnotherPrompt() bool {
 }
 
 // isBeforePrompt reports whether the line was typed before the prompt came, and stands right in front of it now, as in "ls -l$ ". The
-// terminal showed the keys. A shell without a line editor does not show them again, but Enter runs them.
+// terminal showed the keys. A shell without a line editor does not show them again, but Enter runs them. So does the prompt for the
+// rest of a command, as in "one> ".
 func (p *CommandParser) isBeforePrompt() bool {
-	line := squeeze(p.line.String())
-	left, ok := strings.CutSuffix(strings.TrimSpace(p.screen.cursor().before), strings.TrimSpace(p.prompts.last))
-	return ok && line != "" && p.line.exact && !p.screen.fullScreen && strings.TrimSpace(p.prompts.last) != "" && squeeze(left) == line
+	if p.screen.reads() || p.screen.fullScreen || !p.line.exact {
+		return false // a shell with a line editor shows the keys again, unless another program has taken them
+	}
+	line, shown := squeeze(p.line.String()), strings.TrimSpace(p.screen.cursor().before)
+	stands := func(prompt string) bool {
+		left, ok := strings.CutSuffix(shown, prompt)
+		return ok && prompt != "" && line != "" && squeeze(left) == line
+	}
+	return stands(strings.TrimSpace(p.prompts.last)) || p.entered.atShell && stands(">")
+}
+
+// isNotShownAgain reports whether the prompt came after the line was typed, and the shell has not shown the line after it. Output can
+// have come between the two. A single key was more likely for a program, as in "Press y to go on".
+func (p *CommandParser) isNotShownAgain() bool {
+	if p.screen.reads() || p.screen.fullScreen || !p.line.exact || p.sensitive || !p.lastOutput.After(p.lastKeys) || utf8.RuneCountInString(squeeze(p.line.String())) < 2 {
+		return false
+	}
+	shown := p.shown()
+	return shown.atPrompt && shown.text == "" && p.atShell(p.screen.cursor())
 }
 
 // isBeingDrawn reports whether the screen shows only the beginning of what was typed, up to the cursor.
@@ -1679,8 +1704,11 @@ const maxForgotten = 64 << 10 // more than a terminal holds for a program that i
 // forget drops what was typed, because another program seems to have taken it. That is a guess, because the screen
 // can be late. So the rules see the text together with the next line, and at least raise an alert.
 func (p *CommandParser) forget() {
-	if !p.sensitive {
+	if text := squeeze(p.line.String()); !p.sensitive {
 		p.remember(p.line.String())
+		s := p.screen
+		since := s.span(min(max(0, p.entered.row-s.first), s.row), 0, s.row, s.cursorCol())
+		p.echoedText = p.echoedText || !s.fullScreen && !s.reads() && utf8.RuneCountInString(text) > 1 && strings.Contains(squeeze(since), text)
 	}
 	p.startLine()
 }
@@ -1758,12 +1786,25 @@ func (p *CommandParser) enter() []ExtractedCommand {
 		p.sensitive = ok && (p.belowQuestion(left) || p.asksForNamedSecret(left, line))
 	}
 	forgotten, typed, keys, shown := p.forgotten, p.line.String(), string(p.line.keys), p.shown().text
-	p.forgotten = ""
+	mayRunToo := p.echoedText
+	p.forgotten, p.echoedText = "", false
 	inStatement := strings.HasSuffix(p.prompts.at, "SQL> ") || p.statement && nextLine.MatchString(p.prompts.at)
 	p.statement = inStatement
 	prompt, canCheck := p.prompt, p.started && !p.sensitive && !p.screen.fullScreen && p.atShell(p.prompt)
 	behindPrompt := p.isBehindPrompt()
+	blankAt := screenPos{} // only Enter, at an empty prompt. The shell can still show a line there that it had got before.
+	if at := p.screen.cursor(); (!p.started || typed == "") && !p.screen.fullScreen && p.atShell(at) {
+		blankAt = at
+	}
 	commands := p.enterLine()
+	if mayRunToo {
+		p.noEditorAt = promptKey(p.prompts.last)
+		if len(commands) == 0 {
+			commands = []ExtractedCommand{{Command: unclearInput, Redacted: true, also: []string{forgotten}, exposed: true}}
+		} else if c := &commands[0]; !c.Redacted && !c.unread && !strings.HasSuffix(c.Command, "]") {
+			c.Command += mismatchedNote
+		}
+	}
 	if len(commands) == 1 && commands[0].unread && !canCheck && strings.HasPrefix(commands[0].Command, unreadInput) {
 		commands[0].Command = unreadInput // the keys can be a password
 	}
@@ -1777,6 +1818,9 @@ func (p *CommandParser) enter() []ExtractedCommand {
 			}
 		}
 	}
+	if p.unconfirmed == nil && !canCheck && blankAt.known && len(commands) == 0 {
+		p.unconfirmed = &enteredCommand{prompt: blankAt}
+	}
 	atPrompt := canCheck || behindPrompt || p.prompts.knows(prompt.before)
 	switch {
 	case atPrompt:
@@ -1784,7 +1828,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	case !p.screen.fullScreen:
 		p.lineBreaks++
 	}
-	if len(commands) == 1 && !commands[0].Redacted && !commands[0].unread && !atPrompt && !p.screen.fullScreen && !p.shellHas(commands[0].Command, keys) && !harmless(prompt.before, typed) && !(inStatement && nextLine.MatchString(prompt.before)) {
+	if len(commands) == 1 && !commands[0].Redacted && !commands[0].unread && !atPrompt && !p.screen.fullScreen && !p.shellHas(strings.TrimSuffix(commands[0].Command, mismatchedNote), keys) && !harmless(prompt.before, typed) && !(inStatement && nextLine.MatchString(prompt.before)) {
 		p.lastEarly++
 		commands[0].early = p.lastEarly
 		p.early = append(p.early, p.newEarlyLine(strings.TrimSuffix(commands[0].Command, mismatchedNote), prompt.before))
@@ -1833,7 +1877,8 @@ func (p *CommandParser) isBehindPrompt() bool {
 	}
 	// A program can show "> " too, below a question. A shell shows it directly below the line before, for the rest of a command.
 	below := p.entered.row == p.screen.first+p.screen.lineStart()-1
-	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || below && (restOfCommand.MatchString(left) || restOfStatement(left, p.prompts.last))
+	// The keys that the terminal had shown before can be to the left of the prompt.
+	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || p.prompts.endsWithLast(left) || below && (restOfCommand.MatchString(left) || restOfStatement(left, p.prompts.last))
 }
 
 // shellReads reports whether a shell says that it reads a line here. Any program with a line editor sends the same marks, such as
@@ -1936,7 +1981,12 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	}
 	trimmed := p.line.trimmed
 	started, keys, exact, unsure, typed := p.started, string(p.line.keys), p.line.exact, p.line.unsure, p.line.String()
-	shown, isShown := p.shown(), p.lineIsShown()
+	shown, isShown, ahead := p.shown(), p.lineIsShown(), p.isBeforePrompt()
+	if ahead || p.isNotShownAgain() {
+		p.noEditorAt = promptKey(p.prompts.last)
+	} else if p.atShell(p.prompt) && !restOfCommand.MatchString(p.prompt.before) && promptKey(p.prompt.before) != p.noEditorAt {
+		p.noEditorAt = "" // this is another shell
+	}
 	if p.prompt.onText || !exact && !shown.atPrompt {
 		// The screen also has old text there, or it only repeats the keys because no shell has read them yet.
 		shown.known = false
@@ -1957,6 +2007,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		p.prompts.entered(prompt.before, typed)
 	}
 	p.entered = p.whereEntered()
+	p.entered.noEditor = p.noEditorAt != "" && !p.screen.reads() && !p.screen.fullScreen && (p.entered.atShell || shown.atPrompt || ahead)
 	if atShell && !p.screen.fullScreen {
 		p.screen.pastes = false // the shell turns this off before it runs anything, unless the connection to it has broken off
 	}
@@ -2018,6 +2069,10 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	}
 
 	switch {
+	case ahead: // the shell runs it now, unless a program has taken it, such as one that reads the six digits of a code
+		commands := hidden(unclearInput, false)
+		commands[0].exposed = true
+		return commands
 	case exact && isShown && strings.Contains(typed, "\n"): // pasted, so all of it runs now
 		var lines []ExtractedCommand
 		for _, line := range strings.Split(typed, "\n") {
@@ -2146,8 +2201,11 @@ func recallsHistory(line string) bool {
 
 // whereEntered notes what the screen shows when a line is entered.
 func (p *CommandParser) whereEntered() enteredLine {
-	s := p.screen
-	return enteredLine{row: s.cursorRow(), scrolls: s.scrolls, atShell: p.atShell(p.prompt), text: s.span(s.lineStart(), s.paneLeft(), s.row, s.cursorCol())}
+	s, at := p.screen, p.prompt
+	if !p.started { // only Enter, as for a blank line between two pasted commands
+		at = s.cursor()
+	}
+	return enteredLine{row: s.cursorRow(), scrolls: s.scrolls, atShell: p.atShell(at), text: s.span(s.lineStart(), s.paneLeft(), s.row, s.cursorCol())}
 }
 
 // partOfLine logs the start of a very long line and keeps the end of it.

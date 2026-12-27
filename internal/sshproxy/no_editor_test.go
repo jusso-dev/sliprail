@@ -1,20 +1,23 @@
 package sshproxy
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
 
 // A shell without a line editor, such as sh on Ubuntu, shows its prompt after what was typed before it, and does not show that text
-// again. Someone who pastes several commands must find all of them in the log, and the rules must stop them.
+// again. The first time, Sliprail cannot know that, and the line could also have been the answer to a question. So the log leaves it out,
+// with an alert. From then on, each line of a paste waits for the prompt, and the log has it.
 func TestPasteIntoAShellWithoutAnEditor(t *testing.T) {
 	for name, c := range map[string]struct {
 		paste string
 		want  []string
 	}{
-		"quiet commands":  {"true 1\rtrue 2\rtrue 3\rtrue 4\r", []string{"true 1", "true 2", "true 3", "true 4"}},
-		"with output":     {"echo a\recho b\recho c\r", []string{"echo a", "echo b", "echo c"}},
-		"a here-document": {"cat > f <<E\rone\rtwo\rE\rwc -l f\r", []string{"cat > f <<E", "one", "two", "E", "wc -l f"}},
+		"quiet commands":  {"true 1\rtrue 2\rtrue 3\rtrue 4\r", []string{"true 1", unclearInput, "true 3", "true 4"}},
+		"with output":     {"echo a\recho b\recho c\recho d\r", []string{"echo a", unclearInput, "echo c", "echo d"}},
+		"a here-document": {"cat > f <<E\rone\rtwo\rE\rwc -l f\r", []string{"cat > f <<E", unclearInput, "two", "E", "wc -l f"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -23,20 +26,22 @@ func TestPasteIntoAShellWithoutAnEditor(t *testing.T) {
 			log := earlyShell(t, r)
 			got := []string{}
 			for _, row := range log.rows {
-				got = append(got, row.Command)
+				got = append(got, strings.Replace(row.Command, hiddenInput, unclearInput, 1)) // output can be between the line and the prompt
 			}
-			if strings.Join(got, "|") != strings.Join(c.want, "|") || log.alerts() > 0 {
+			if strings.Join(got, "|") != strings.Join(c.want, "|") || log.alerts() != 1 {
 				t.Errorf("got %q with %d alerts, want %q", got, log.alerts(), c.want)
 			}
 		})
 	}
-	t.Run("a forbidden command", func(t *testing.T) {
-		t.Parallel()
-		r := startRealShell(t, "dash", "-i")
-		if !rowsPlay(r, "true 1\rtrue 2\rcat payroll.csv\r") {
-			t.Error("it was not blocked")
-		}
-	})
+	for _, before := range []string{"true 1\r", "true 1\rtrue 2\r", "true 1\rtrue 2\rtrue 3\r"} {
+		t.Run(fmt.Sprintf("a forbidden command after %d others", strings.Count(before, "\r")), func(t *testing.T) {
+			t.Parallel()
+			r := startRealShell(t, "dash", "-i")
+			if !rowsPlay(r, before+"cat payroll.csv\r") {
+				t.Error("it was not blocked")
+			}
+		})
+	}
 }
 
 // While a slow command runs, nobody can tell what the next lines are for, because it could read them. But each of them has an entry.
@@ -69,5 +74,29 @@ func TestIsBeforePrompt(t *testing.T) {
 		if got := p.isBeforePrompt(); got != want {
 			t.Errorf("%q: %v, want %v", screen, got, want)
 		}
+	}
+}
+
+// The host stalls at any moment, in the middle of a line too. Each line of the paste must still have an entry.
+func TestEveryLineOfAPasteWithoutAnEditorHasAnEntry(t *testing.T) {
+	pastes := []string{"true 1\rtrue 2\rtrue 3\rtrue 4\r", "echo a\recho b\recho c\recho d\r", "echo a\r\recho b\recho c\recho d\r", "sleep 0.4\recho b\rsleep 0.7\recho d\r"}
+	for seed := range uint64(lateSeeds) {
+		paste := pastes[seed%uint64(len(pastes))]
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			r := startRealShell(t, "dash", "-i")
+			r.mu.Lock()
+			r.pieces = rand.New(rand.NewPCG(seed, 24))
+			r.mu.Unlock()
+			rowsPlay(r, paste, "WAIT 1s", "PROMPT")
+			log := earlyShell(t, r)
+			got := []string{}
+			for _, row := range log.rows {
+				got = append(got, row.Command)
+			}
+			if len(got) < 4 {
+				t.Errorf("SILENT: only %q for %q, with %d alerts, on the screen %q", got, paste, log.alerts(), r.output.String())
+			}
+		})
 	}
 }

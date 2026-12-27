@@ -59,7 +59,11 @@ var (
 func runBackupToFolder(db, recordings, folder string, keep int, hmacKey []byte, asJSON bool) int {
 	b := folderBackup{db: db, recordings: recordings, folder: folder, keep: keep, hmacKey: hmacKey}
 	res, err := b.run(context.Background())
-	logBackup(db, res.Database, hmacKey, err)
+	result := err
+	if err == nil && len(res.Problems) > 0 { // the exit code says so too
+		result = fmt.Errorf("the database was copied, but %s", strings.Join(res.Problems, "; "))
+	}
+	logBackup(db, res.Database, hmacKey, result)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "the backup failed: %v\n", err)
 		return 1

@@ -149,9 +149,8 @@ func (g *CommandGuard) Input(data []byte, send func([]byte) error) (*BlockedComm
 			continue
 		}
 		lineStart = len(ready)
-		if rest := data[i+1:]; hasEditingKeys(rest) || len(rest) > 0 && g.parser.enteredAtShell() {
-			// The next line can only be read if it is clear where it starts. A shell without a line editor shows it only once, so that
-			// must be after its prompt.
+		if rest := data[i+1:]; hasEditingKeys(rest) || len(rest) > 0 && g.parser.waitsForPrompt() {
+			// The next line can only be read if it is clear where it starts.
 			if err := flush(); err != nil {
 				return nil, err
 			}
@@ -535,5 +534,12 @@ func (g *CommandGuard) atEndOfInput() (lineOpen, program bool) {
 	defer p.mu.Unlock()
 	// The line must still be where it began. Otherwise the last key can only look as if it was there, as in "Delete it? Y/n: y". The
 	// prompt of a shell to the left of it says enough, also if it is another one than before, as after cd.
-	return p.started && (p.shown().known && p.lineIsShown() || p.isBehindPrompt()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+	return p.started && p.line.String() != "" && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+}
+
+// isAnswering reports whether an answer such as "y" was typed at a question or a prompt. Otherwise a slow program can be running that has
+// not asked anything yet. If it reads only one key then, Enter would be the answer to its next question.
+func (p *CommandParser) isAnswering() bool {
+	left := p.prompt.before
+	return !shortAnswer.MatchString(p.line.String()) || p.atShell(p.prompt) || looksLikePrompt(left) || visibleQuestion.MatchString(left) && !progress.MatchString(left)
 }

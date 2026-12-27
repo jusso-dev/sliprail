@@ -29,6 +29,10 @@ func TestBackupCheck(t *testing.T) {
 		"the last one failed":      {[]audit.Entry{finished(26 * time.Hour), failed(2 * time.Hour)}, "warn", "failed: the disk is full"},
 		"it failed, and then went": {[]audit.Entry{failed(3 * time.Hour), finished(time.Hour + time.Minute)}, "pass", "was 1 hour ago"},
 		"only failures":            {[]audit.Entry{failed(time.Hour)}, "warn", "failed: the disk is full"},
+		// The clock was a year ahead for a while.
+		"made with a wrong clock":           {[]audit.Entry{finished(-365 * 24 * time.Hour)}, "warn", "clock was ahead"},
+		"a wrong clock, and then it failed": {[]audit.Entry{finished(-365 * 24 * time.Hour), failed(time.Hour)}, "warn", "failed: the disk is full"},
+		"failed with a wrong clock":         {[]audit.Entry{failed(-365 * 24 * time.Hour), finished(time.Hour + time.Minute)}, "pass", "was 1 hour ago"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st, err := store.Open(filepath.Join(t.TempDir(), "x.db"))
