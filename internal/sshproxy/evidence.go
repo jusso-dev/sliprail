@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jusso-dev/sliprail/internal/api"
 	"github.com/jusso-dev/sliprail/internal/audit"
@@ -51,6 +53,7 @@ func (g *Gateway) handleDownloadEvidenceBundle(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	asOf := time.Now()
 	grant, _ := g.pam.GetRequest(ctx, ses.GrantID)
 	target, _ := g.pam.GetTarget(ctx, ses.TargetID)
 	cmds, err := g.pam.ListSessionCommands(ctx, ses.ID)
@@ -91,6 +94,7 @@ func (g *Gateway) handleDownloadEvidenceBundle(w http.ResponseWriter, r *http.Re
 		mergedEvents = append(mergedEvents, ev)
 	}
 	sort.Slice(mergedEvents, func(i, j int) bool { return mergedEvents[i].Seq < mergedEvents[j].Seq })
+	mergedEvents, cmds, notes = upTo(asOf, mergedEvents, cmds, notes, ses.Status == pam.SessionActive)
 
 	var (
 		recordingBytes    []byte
@@ -306,4 +310,28 @@ func (g *Gateway) handleDownloadEvidenceBundle(w http.ResponseWriter, r *http.Re
 	w.Header().Set("X-Sliprail-Recording-Verified", fmt.Sprintf("%t", recordingVerified))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(zipBuf.Bytes())
+}
+
+// upTo leaves out what has happened since the export began, so that the files of a bundle fit together. A command is in the list a
+// moment before it is in the audit log. So in a session that is still open, the last one can have no event yet. Otherwise a command
+// without an event stays in the bundle, because then something is wrong, and verify-bundle says so.
+func upTo(moment time.Time, events []audit.Event, commands []pam.SessionCommand, notes []pam.SessionNote, open bool) ([]audit.Event, []pam.SessionCommand, []pam.SessionNote) {
+	later := func(timestamp string) bool {
+		t, err := store.ParseTime(timestamp)
+		return err == nil && t.After(moment)
+	}
+	if at := slices.IndexFunc(events, func(ev audit.Event) bool { return later(ev.Timestamp) }); at >= 0 {
+		events = events[:at]
+	}
+	notes = slices.DeleteFunc(notes, func(n pam.SessionNote) bool { return later(n.CreatedAt) })
+	if open {
+		last := 0
+		for _, ev := range events {
+			if n, ok := ev.Details["seq"].(float64); ok && ev.Action == "session.command" {
+				last = max(last, int(n))
+			}
+		}
+		commands = slices.DeleteFunc(commands, func(c pam.SessionCommand) bool { return c.Seq > last })
+	}
+	return events, commands, notes
 }

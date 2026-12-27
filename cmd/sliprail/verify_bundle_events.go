@@ -196,7 +196,9 @@ func checkGrant(grant pam.AccessRequest, ses pam.PAMSession, events []audit.Even
 		switch ev.Action {
 		case "access.requested", "access.break_glass_invoked":
 			asked, emergency = true, ev.Action == "access.break_glass_invoked"
-			if ev.ActorEmail != grant.RequesterEmail || ev.ActorEmail != ses.UserEmail {
+			// An email address can change between the request and the session. The ID of an account never does.
+			same := ev.ActorID != "" && ev.ActorID == grant.RequesterID && ev.ActorID == ses.UserID
+			if !same && (ev.ActorEmail != grant.RequesterEmail || ev.ActorEmail != ses.UserEmail) {
 				fail("the audit log says that %s asked for access, but session-metadata.json says %s", ev.ActorEmail, grant.RequesterEmail)
 			}
 			if ev.Reason != grant.Reason || ev.TicketRef != grant.TicketRef {
