@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,7 +75,8 @@ func ProbeHostKey(ctx context.Context, hostname string, port int) (HostKeyProbeR
 
 	var captured ssh.PublicKey
 	cfg := &ssh.ClientConfig{
-		User: "sliprail-hostkey-probe",
+		User:              "sliprail-hostkey-probe",
+		HostKeyAlgorithms: slices.Concat(hostKeyKinds...),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			captured = key
 			return errHostKeyCaptured
@@ -425,51 +427,26 @@ func (g *Gateway) probeTargetConnection(ctx context.Context, user *auth.User, ta
 		return res
 	}
 
-	hostKeyCallback := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		fp := ssh.FingerprintSHA256(key)
-		res.HostKeyFingerprint = fp
-		if pinned != "" {
-			matched := hostKeyFingerprintMatches(pinned, fp)
-			res.HostKeyMatched = &matched
-			if !matched {
-				return fmt.Errorf("SSH host key mismatch: presented %s != pinned %s", fp, pinned)
-			}
-		} else {
-			matched := true
-			res.HostKeyMatched = &matched
-		}
-		return nil
-	}
-
-	sshCfg := &ssh.ClientConfig{
-		User:            sshUser,
-		Auth:            authMethods,
-		HostKeyCallback: hostKeyCallback,
-		Timeout:         5 * time.Second,
-	}
-
-	clientConn, chans, reqs, hsErr := ssh.NewClientConn(netConn, addr, sshCfg)
+	client, shown, hsErr := dialTarget(testCtx, netConn, addr, ssh.ClientConfig{User: sshUser, Auth: authMethods, Timeout: 5 * time.Second}, pinned)
 	if wipeAuth != nil {
 		wipeAuth()
+	}
+	if res.HostKeyFingerprint = shown; shown != "" {
+		matched := !errors.Is(hsErr, errHostKeyMismatch)
+		res.HostKeyMatched = &matched
 	}
 	if hsErr != nil {
 		authOK := false
 		res.AuthVerified = &authOK
 		res.Error = hsErr.Error()
-		if res.HostKeyMatched != nil && !*res.HostKeyMatched {
+		if errors.Is(hsErr, errHostKeyMismatch) {
 			res.Summary = "The host key is not the one that was saved"
 		} else {
 			res.Summary = "The host answers, but it did not accept the credential"
 		}
 		return res
 	}
-	go ssh.DiscardRequests(reqs)
-	go func() {
-		for ch := range chans {
-			_ = ch.Reject(ssh.Prohibited, "health check only")
-		}
-	}()
-	_ = clientConn.Close()
+	_ = client.Close()
 
 	authOK := true
 	res.AuthVerified = &authOK

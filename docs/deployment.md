@@ -192,7 +192,7 @@ Until the first session, the **Overview** page shows an administrator which of t
 
 1. Under **Credentials**, add the password or private key for an account on the target. Give that account only the rights that the work needs. For a password or token, fill in **Use only for these hosts**, so that nobody can point a target at another server and capture it.
 2. Under **Targets**, add the server and attach the credential.
-3. Edit the target, select **Read it from the host** beside the host key, and compare the fingerprint with the server's own (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Save it, so that Sliprail refuses to connect to an impostor. Outside demo mode, nobody can connect until it is saved.
+3. Edit the target, select **Read it from the host** beside the host key, and compare the fingerprint with the server's own (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). You can also enter the fingerprint of any other host key of that server yourself. Save it, so that Sliprail refuses to connect to an impostor. Outside demo mode, nobody can connect until it is saved.
 4. As an operator, request access. As someone else, approve it.
 5. As the operator, open a terminal and run a command. Then play back the recording under **Sessions**.
 

@@ -767,23 +767,8 @@ func (g *Gateway) proxyBastionSessionChannel(
 		defer wipeAuth()
 	}
 
-	var presentedFingerprint string
-	hostKeyCallback := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		fp := ssh.FingerprintSHA256(key)
-		presentedFingerprint = fp
-		if strings.TrimSpace(target.HostKeyFingerprint) != "" && !hostKeyFingerprintMatches(target.HostKeyFingerprint, fp) {
-			return fmt.Errorf("SSH host key mismatch: expected %s, got %s", target.HostKeyFingerprint, fp)
-		}
-		return nil
-	}
-
 	addr := net.JoinHostPort(target.Hostname, strconv.Itoa(target.Port))
-	upClient, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
-		User:            sshUser,
-		Auth:            authMethods,
-		HostKeyCallback: hostKeyCallback,
-		Timeout:         10 * time.Second,
-	})
+	upClient, presentedFingerprint, err := dialTarget(context.Background(), nil, addr, ssh.ClientConfig{User: sshUser, Auth: authMethods, Timeout: 10 * time.Second}, target.HostKeyFingerprint)
 	if issuedCert != nil {
 		issuedCert.Wipe()
 	}

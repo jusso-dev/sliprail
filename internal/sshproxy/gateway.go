@@ -216,7 +216,7 @@ func (g *Gateway) refuse(w http.ResponseWriter, r *http.Request, status int, mes
 func explainSSHError(err error, target pam.Target) string {
 	text := err.Error()
 	switch {
-	case strings.Contains(text, "host key mismatch"):
+	case errors.Is(err, errHostKeyMismatch):
 		return "The host key of " + target.Name + " is not the one that was saved for it. The server may have been rebuilt, or someone may be pretending to be it. Ask an administrator to check before you try again."
 	case strings.Contains(text, "unable to authenticate") && target.UseSSHCA:
 		return target.Name + " did not accept the certificate of Sliprail. Ask an administrator to check that it trusts Sliprail's certificate authority, and that the user name exists there."
@@ -470,31 +470,14 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer wipeAuth()
 	}
 
-	// Host key verification: enforce pinned fingerprint when configured, otherwise record audited TOFU.
-	var presentedFingerprint string
-	hostKeyCallback := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		fp := ssh.FingerprintSHA256(key)
-		presentedFingerprint = fp
-		if strings.TrimSpace(target.HostKeyFingerprint) != "" && !hostKeyFingerprintMatches(target.HostKeyFingerprint, fp) {
-			return fmt.Errorf("SSH host key mismatch: expected %s, got %s", target.HostKeyFingerprint, fp)
-		}
-		return nil
-	}
-
-	sshCfg := &ssh.ClientConfig{
-		User:            sshUser,
-		Auth:            authMethods,
-		HostKeyCallback: hostKeyCallback,
-		Timeout:         10 * time.Second,
-	}
-
 	addr := net.JoinHostPort(target.Hostname, strconv.Itoa(target.Port))
 	sendWS(wsServerMessage{
 		Type:    "status",
 		Message: fmt.Sprintf("Connecting to %s...", target.Name),
 	})
 
-	sshClient, err := ssh.Dial("tcp", addr, sshCfg)
+	// Without a saved host key, which only demo mode allows, the audit log at least has the one that the server showed.
+	sshClient, presentedFingerprint, err := dialTarget(ctx, nil, addr, ssh.ClientConfig{User: sshUser, Auth: authMethods, Timeout: 10 * time.Second}, target.HostKeyFingerprint)
 	if issuedCert != nil {
 		issuedCert.Wipe()
 	}

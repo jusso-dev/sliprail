@@ -34,7 +34,7 @@ func TestFailuresAreExplained(t *testing.T) {
 		"no answer":         {&net.OpError{Op: "dial", Err: errors.New("i/o timeout")}, target, "it did not answer"},
 		"wrong password":    {denied, target, "did not accept the stored credential"},
 		"certificate":       {denied, certificates, "trusts Sliprail's certificate authority"},
-		"another host key":  {fmt.Errorf("ssh: handshake failed: %w", errors.New("SSH host key mismatch: expected a, got b")), target, "not the one that was saved"},
+		"another host key":  {fmt.Errorf("ssh: handshake failed: %w: expected a, got b", errHostKeyMismatch), target, "not the one that was saved"},
 		"something unknown": {errors.New("ssh: something new"), target, "ssh: something new"},
 	} {
 		if got := explainSSHError(c.err, c.target); !strings.Contains(got, c.want) {
