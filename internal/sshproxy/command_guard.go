@@ -149,8 +149,9 @@ func (g *CommandGuard) Input(data []byte, send func([]byte) error) (*BlockedComm
 			continue
 		}
 		lineStart = len(ready)
-		if hasEditingKeys(data[i+1:]) {
-			// The next line can only be read if it is clear where it starts.
+		if rest := data[i+1:]; hasEditingKeys(rest) || len(rest) > 0 && g.parser.enteredAtShell() {
+			// The next line can only be read if it is clear where it starts. A shell without a line editor shows it only once, so that
+			// must be after its prompt.
 			if err := flush(); err != nil {
 				return nil, err
 			}

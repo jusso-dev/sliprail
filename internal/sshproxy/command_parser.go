@@ -787,7 +787,7 @@ func (p *CommandParser) echoed(now time.Time) bool {
 		if p.screen.fullScreen {
 			return waited >= fullScreenTimeout+2*p.reaction || p.shown().cursorLine == p.line.String()
 		}
-		if shown := p.shown(); shown.text != "" && shown.known && reacted && quiet >= 4*echoQuiet {
+		if shown := p.shown(); reacted && quiet >= 4*echoQuiet && (shown.text != "" && shown.known || p.isBeforePrompt()) {
 			return true // it shows something else, and will not change
 		}
 		return waited >= min(max(hiddenTimeout, 4*p.reaction), maxHiddenTimeout)
@@ -836,6 +836,13 @@ func (p *CommandParser) gotAnswer() bool {
 // answered reports whether the host has reacted to the last Enter, so that a prompt can be recognised.
 func (p *CommandParser) answered(now time.Time) bool {
 	return p.lastEnter.IsZero() || p.lastOutput.After(p.lastEnter) && now.Sub(p.lastOutput) >= echoQuiet
+}
+
+// enteredAtShell reports whether the last line was a command for a shell.
+func (p *CommandParser) enteredAtShell() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.entered.atShell && !p.started
 }
 
 // waitForAnswer waits a little for the host to finish the last command and show its prompt.
@@ -1327,6 +1334,9 @@ func (p *CommandParser) atAnotherPrompt() bool {
 	if p.line.String() != "" && time.Since(p.lastOutput) < echoQuiet {
 		return false // the shell may be about to show what was typed before its prompt came
 	}
+	if p.isBeforePrompt() {
+		return false
+	}
 	if !p.screen.fullScreen && here.row == p.prompt.row && promptShape(here.before) == promptShape(p.prompt.before) {
 		return false // only drawn again, perhaps with another time
 	}
@@ -1334,6 +1344,14 @@ func (p *CommandParser) atAnotherPrompt() bool {
 		return p.line.String() != "" && (!p.wasShown || p.prompt.severalRows)
 	}
 	return true
+}
+
+// isBeforePrompt reports whether the line was typed before the prompt came, and stands right in front of it now, as in "ls -l$ ". The
+// terminal showed the keys. A shell without a line editor does not show them again, but Enter runs them.
+func (p *CommandParser) isBeforePrompt() bool {
+	line := squeeze(p.line.String())
+	left, ok := strings.CutSuffix(strings.TrimSpace(p.screen.cursor().before), strings.TrimSpace(p.prompts.last))
+	return ok && line != "" && p.line.exact && !p.screen.fullScreen && strings.TrimSpace(p.prompts.last) != "" && squeeze(left) == line
 }
 
 // isBeingDrawn reports whether the screen shows only the beginning of what was typed, up to the cursor.
