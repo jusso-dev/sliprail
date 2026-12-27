@@ -256,6 +256,9 @@ func TestEarlyLinesRealSecret(t *testing.T) {
 		"23 the command was recalled with Up":       {ask, []string{"bash ask\r", "SEE Password: ", "x\r", "PROMPT", earlyHold[:len(earlyHold)-2] + "\r", "\x1b[A\x1b[A\r", secret, "GO", "SEE got 7", "PROMPT", idle}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if strings.Contains(name, "openssl") {
+				needs(t, "openssl")
+			}
 			t.Parallel()
 			r := shellWithFiles(t, "bash", map[string]string{"ask": c.script})
 			log := earlyShell(t, r, append([]string{"echo hi\r", "PROMPT"}, c.steps...)...)
