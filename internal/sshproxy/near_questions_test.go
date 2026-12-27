@@ -40,11 +40,11 @@ func TestCommandsNearQuestions(t *testing.T) {
 	runUndecided(t, map[string]undecidedCase{
 		// A program can ask with the same arrow, so these are left out, with an alert.
 		"a1 a prompt of only an arrow, after output that ends with secret:": {shell: "bash", files: yaml, want: []string{"touch made"},
-			steps: []string{"PS1='❯ '\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 500ms", "touch made\r", "WAIT 500ms", "echo end\r", "WAIT 500ms"}},
+			steps: []string{"PS1='❯ '\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 300ms", "AFTER ❯ ", "WAIT 200ms", "touch made\r", "WAIT 500ms", "echo end\r", "WAIT 500ms"}},
 		"a2 the same with the keys of vi, Escape and Enter": {shell: "bash", files: yaml, want: []string{"touch made"},
-			steps: []string{"PS1='❯ '\r", "WAIT 500ms", "set -o vi\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 500ms", "touch made", "\x1b\r", "WAIT 700ms", "echo end\r", "WAIT 500ms"}},
+			steps: []string{"PS1='❯ '\r", "WAIT 500ms", "set -o vi\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 300ms", "AFTER ❯ ", "WAIT 200ms", "touch made", "\x1b\r", "WAIT 700ms", "echo end\r", "WAIT 500ms"}},
 		"a3 the same with the prompt of zsh": {shell: "zsh", files: yaml, want: []string{"touch made"},
-			steps: []string{"PROMPT='❯ '\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 500ms", "touch made\r", "WAIT 500ms", "echo end\r", "WAIT 500ms"}},
+			steps: []string{"PROMPT='❯ '\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 300ms", "AFTER ❯ ", "WAIT 200ms", "touch made\r", "WAIT 500ms", "echo end\r", "WAIT 500ms"}},
 		// The line goes on after Escape and a, and something else writes in between.
 		"b1 vi, append while a job writes": {shell: "bash", want: []string{"echo one; echo two"},
 			steps: []string{"set -o vi\r", "PROMPT", "(sleep 3; printf '\\nhalf way') &\r", "PROMPT", "echo one", "WAIT 300ms", "\x1b", "WAIT 300ms", "a", "WAIT 4s", "; echo two\r", "WAIT 700ms", "echo end\r", "WAIT 700ms"}},
@@ -91,7 +91,7 @@ func TestProgramsThatAskForSecrets(t *testing.T) {
 		"g2 git, both at once":               {shell: "bash", files: map[string]string{"deny": deny}, never: "hunter2", steps: with(append(git, "sam\rhunter2\r", "WAIT 2s")...)},
 		"w1 aws configure, at each question": {shell: "bash", never: "hunter2", steps: with(append(aws, "AKIA1\r", "SEE Secret Access Key", "hunter2\r", "SEE region name", "sydney\r", "SEE output format", "json\r")...)},
 		// It throws away what was typed before the hidden question, so Enter answers the ones that are left.
-		"w2 aws configure, all at once":     {shell: "bash", never: "hunter2", steps: with(append(aws, "AKIA1\rhunter2\rsydney\rjson\r", "WAIT 2s", "\r", "WAIT 700ms", "\r", "WAIT 700ms", "\r", "WAIT 700ms", "\r", "WAIT 1s", "\r", "WAIT 1s")...)},
+		"w2 aws configure, all at once":     {shell: "bash", never: "hunter2", steps: with(append(aws, "AKIA1\rhunter2\rsydney\rjson\r", "SEE Secret Access Key", "WAIT 500ms", "\r", "SEE region name", "WAIT 500ms", "\r", "SEE output format", "WAIT 500ms", "\r", "WAIT 1s")...)},
 		"o1 openssl req, all at once":       {shell: "bash", never: "hunter2", steps: with(append(req, "AU\rNSW\rSydney\rAcme\rIT\rweb1\ra@b.c\rhunter2\rAcme\r", "WAIT 1s")...)},
 		"k1 ssh-keygen":                     {shell: "bash", never: "hunter2", steps: with(append(key, "hunter2\r", "SEE same passphrase", "WAIT 200ms", "hunter2\r", "WAIT 1s")...)},
 		"p1 a password, a name, a password": {shell: "bash", files: vault, never: "hunter2", steps: with(append(pass, "hunter2\r", "SEE Vault password:", "WAIT 300ms", "hunter2\r", "SEE Vault name:", "WAIT 200ms", "main\r", "SEE Again:", "WAIT 300ms", "hunter2\r", "WAIT 1s")...)},

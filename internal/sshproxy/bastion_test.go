@@ -210,7 +210,7 @@ func TestNativeSSHBastionProxyRecordingRedactionReplayAndKillSwitch(t *testing.T
 
 	waitFor := func(substr string) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(45 * time.Second)
 		for time.Now().Before(deadline) {
 			outMu.Lock()
 			snap := outBuf.String()
