@@ -99,11 +99,26 @@ func runRestoreCheck(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(rep)
 	} else if rep.Valid {
-		fmt.Printf("OK: disaster-recovery restore check passed (%s | schema=v%d targets=%d users=%d creds=%d sessions=%d audit_events=%d vault_checked=%t recordings_verified=%d/%d)\n",
-			rep.DBPath, rep.SchemaVersion, rep.TargetsCount, rep.UsersCount, rep.CredentialsCount, rep.SessionsCount,
-			rep.Audit.TotalEvents, rep.VaultChecked, rep.RecordingsVerified, rep.RecordingsChecked)
+		fmt.Printf("OK: this backup can be restored: %s\n", rep.DBPath)
+		fmt.Printf("It has %s, %s, %s and %s, and an intact audit log with %s. %s\n", count(rep.TargetsCount, "target"), count(rep.UsersCount, "account"),
+			count(rep.CredentialsCount, "credential"), count(rep.SessionsCount, "session"), count(rep.Audit.TotalEvents, "event"), signatures(rep.Audit.HMACChecked))
+		if rep.VaultChecked {
+			fmt.Println("The vault key opens every stored secret.")
+		} else {
+			fmt.Println("The vault key was not checked. Without the right one, nobody can use the stored credentials. Set SLIPRAIL_VAULT_KEY to check it.")
+		}
+		switch {
+		case strings.TrimSpace(*recordingsDir) == "":
+			fmt.Println("The recordings were not checked. Use --recordings-dir for that.")
+		case rep.RecordingsVerified == 0:
+			fmt.Println("It has no recordings yet.")
+		case rep.RecordingsVerified == 1:
+			fmt.Println("The only recording is there, and it has not changed.")
+		default:
+			fmt.Printf("All %d recordings are there, and none has changed.\n", rep.RecordingsVerified)
+		}
 	} else {
-		fmt.Fprintf(os.Stderr, "FAILED: disaster-recovery restore check failed (%s):\n", rep.DBPath)
+		fmt.Fprintf(os.Stderr, "FAILED: this backup is not complete, or it is damaged: %s\n", rep.DBPath)
 		for _, e := range rep.Errors {
 			fmt.Fprintf(os.Stderr, "  - %s\n", e)
 		}
@@ -126,7 +141,7 @@ func RunRestoreCheck(ctx context.Context, opts RestoreCheckOptions) RestoreCheck
 	if cleanDBPath != "" && cleanDBPath != ":memory:" && !strings.HasPrefix(cleanDBPath, "file:") {
 		if fi, lErr := os.Lstat(cleanDBPath); lErr == nil {
 			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("refused symlink or non-regular backup database path (%s)", cleanDBPath))
+				rep.Errors = append(rep.Errors, cleanDBPath+" is a link or a folder, not a file")
 				return rep
 			}
 		}
@@ -134,7 +149,7 @@ func RunRestoreCheck(ctx context.Context, opts RestoreCheckOptions) RestoreCheck
 
 	st, err := store.OpenReadOnly(opts.DBPath)
 	if err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("open backup database read-only: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the database cannot be opened: %v", err))
 		return rep
 	}
 	defer st.Close()
@@ -144,36 +159,36 @@ func RunRestoreCheck(ctx context.Context, opts RestoreCheckOptions) RestoreCheck
 	// 1. SQLite PRAGMA integrity_check and schema inventory metadata.
 	var integrity string
 	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&integrity); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("PRAGMA integrity_check error: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the database could not be checked: %v", err))
 	} else if strings.EqualFold(strings.TrimSpace(integrity), "ok") {
 		rep.SQLiteIntegrityOK = true
 	} else {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("SQLite integrity check failed: %s", integrity))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the database is damaged: %s", integrity))
 	}
 
 	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&rep.SchemaVersion); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("query schema_migrations: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("this is not a database of Sliprail: %v", err))
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM targets`).Scan(&rep.TargetsCount); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("query targets count: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the targets cannot be read: %v", err))
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&rep.UsersCount); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("query users count: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the accounts cannot be read: %v", err))
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM credentials`).Scan(&rep.CredentialsCount); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("query credentials count: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the credentials cannot be read: %v", err))
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pam_sessions`).Scan(&rep.SessionsCount); err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("query pam_sessions count: %v", err))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the sessions cannot be read: %v", err))
 	}
 
 	// 2. Cryptographic tamper-evident audit chain verification.
 	auditRes, auditErr := audit.NewLogger(st, opts.HMACKey).VerifyChain(ctx)
 	rep.Audit = auditRes
 	if auditErr != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("verify audit hash chain: %v", auditErr))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the audit log could not be checked: %v", auditErr))
 	} else if !auditRes.Valid {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("audit hash chain invalid at seq %d: %s", auditRes.BrokenAtSeq, auditRes.Error))
+		rep.Errors = append(rep.Errors, fmt.Sprintf("the audit log is not intact. The first problem is at event %d: %s", auditRes.BrokenAtSeq, auditRes.Error))
 	}
 
 	// 3. Cryptographic AES-256-GCM vault decryption drill (local credentials, SSH User CA, TOTP secrets).
@@ -182,52 +197,52 @@ func RunRestoreCheck(ctx context.Context, opts RestoreCheckOptions) RestoreCheck
 		rep.VaultChecked = true
 		rep.VaultDecryption = decRep
 		if decErr != nil {
-			rep.Errors = append(rep.Errors, fmt.Sprintf("vault decryption drill failed: %v", decErr))
+			rep.Errors = append(rep.Errors, fmt.Sprintf("the vault key does not open every stored secret: %v", decErr))
 		}
 	} else if opts.RequireVaultKey {
-		rep.Errors = append(rep.Errors, "vault master key required (--require-vault-key) but not provided")
+		rep.Errors = append(rep.Errors, "there is no vault key to check, but --require-vault-key asks for one. Set SLIPRAIL_VAULT_KEY, or use --vault-key-file")
 	}
 
 	// 4. Optional backed-up session recording SHA-256 cross-check.
 	if recDir := strings.TrimSpace(opts.RecordingsDir); recDir != "" {
 		if dirInfo, statErr := os.Lstat(recDir); statErr != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-			rep.Errors = append(rep.Errors, fmt.Sprintf("recordings directory unavailable or symlinked (%s)", recDir))
+			rep.Errors = append(rep.Errors, fmt.Sprintf("there is no recordings folder at %s", recDir))
 		} else if rows, qErr := db.QueryContext(ctx, `
 			SELECT id, recording_path, recording_sha256, `+recordingKeyColumn(rep.SchemaVersion)+`
 			FROM pam_sessions
 			WHERE recording_sha256 != '' AND recording_path != ''
 			ORDER BY started_at ASC`); qErr != nil {
-			rep.Errors = append(rep.Errors, fmt.Sprintf("query recorded sessions: %v", qErr))
+			rep.Errors = append(rep.Errors, fmt.Sprintf("the list of recordings cannot be read: %v", qErr))
 		} else {
 			defer rows.Close()
 			for rows.Next() {
 				var sesID, recPath, recSHA, recKey string
 				if scanErr := rows.Scan(&sesID, &recPath, &recSHA, &recKey); scanErr != nil {
-					rep.Errors = append(rep.Errors, fmt.Sprintf("scan session recording row: %v", scanErr))
+					rep.Errors = append(rep.Errors, fmt.Sprintf("an entry in the list of recordings cannot be read: %v", scanErr))
 					continue
 				}
 				rep.RecordingsChecked++
 				baseName := filepath.Base(recPath)
 				if baseName == "" || baseName == "." || baseName == ".." {
 					rep.RecordingsCorrupted++
-					rep.Errors = append(rep.Errors, fmt.Sprintf("invalid recording filename for session %s (%q)", sesID, recPath))
+					rep.Errors = append(rep.Errors, fmt.Sprintf("session %s: its recording has no usable name: %q", sesID, recPath))
 					continue
 				}
 				candidate := filepath.Join(recDir, baseName)
 				fi, lstatErr := os.Lstat(candidate)
 				if os.IsNotExist(lstatErr) {
 					rep.RecordingsMissing++
-					rep.Errors = append(rep.Errors, fmt.Sprintf("missing recording file for session %s (%s)", sesID, baseName))
+					rep.Errors = append(rep.Errors, fmt.Sprintf("session %s: its recording is missing: %s", sesID, baseName))
 					continue
 				}
 				if lstatErr != nil {
 					rep.RecordingsCorrupted++
-					rep.Errors = append(rep.Errors, fmt.Sprintf("inspect recording file for session %s: %v", sesID, lstatErr))
+					rep.Errors = append(rep.Errors, fmt.Sprintf("session %s: its recording cannot be read: %v", sesID, lstatErr))
 					continue
 				}
 				if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
 					rep.RecordingsCorrupted++
-					rep.Errors = append(rep.Errors, fmt.Sprintf("refused non-regular or symlink recording file for session %s (%s)", sesID, baseName))
+					rep.Errors = append(rep.Errors, fmt.Sprintf("session %s: its recording is a link or a folder, not a file: %s", sesID, baseName))
 					continue
 				}
 				if recKey != "" && len(opts.VaultKey) == 0 {
@@ -238,16 +253,20 @@ func RunRestoreCheck(ctx context.Context, opts RestoreCheckOptions) RestoreCheck
 				ok, actual, vErr := sshproxy.VerifyRecording(recording, openErr, recSHA)
 				if vErr != nil || !ok {
 					rep.RecordingsCorrupted++
-					rep.Errors = append(rep.Errors, fmt.Sprintf("recording SHA-256 mismatch for session %s (expected=%s actual=%s err=%v)", sesID, recSHA, actual, vErr))
+					problem := fmt.Sprintf("session %s: its recording has changed. Its SHA-256 should be %s, but is %s", sesID, recSHA, actual)
+					if vErr != nil {
+						problem = fmt.Sprintf("session %s: its recording cannot be read: %v", sesID, vErr)
+					}
+					rep.Errors = append(rep.Errors, problem)
 					continue
 				}
 				rep.RecordingsVerified++
 			}
 			if err := rows.Err(); err != nil {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("iterate session recordings: %v", err))
+				rep.Errors = append(rep.Errors, fmt.Sprintf("the list of recordings cannot be read to its end: %v", err))
 			}
 			if rep.RecordingsLocked > 0 {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("%d recordings are encrypted, so checking them needs the vault key (SLIPRAIL_VAULT_KEY or --vault-key-file)", rep.RecordingsLocked))
+				rep.Errors = append(rep.Errors, fmt.Sprintf("%d recordings are encrypted, so checking them needs the vault key. Set SLIPRAIL_VAULT_KEY, or use --vault-key-file", rep.RecordingsLocked))
 			}
 		}
 	}

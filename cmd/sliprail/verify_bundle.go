@@ -86,8 +86,11 @@ func runVerifyBundle(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
 	} else if res.Valid {
-		fmt.Printf("OK: evidence bundle verified (%s | session=%s target=%s operator=%s | files=%d audit_events=%d recording_verified=%t hmac=%t)\n",
-			res.File, res.SessionID, res.TargetName, res.Operator, res.FilesVerified, res.AuditEventsVerified, res.RecordingMatchesMeta, res.HMACChecked)
+		fmt.Printf("OK: this evidence bundle is intact: %s\n", res.File)
+		fmt.Printf("It is about the session of %s on %s (%s), with %s.\n", res.Operator, res.TargetName, res.SessionID, count(res.AuditEventsVerified, "audit event"))
+		if res.RecordingIncluded && res.RecordingMatchesMeta && !res.SessionOpen {
+			fmt.Println("The recording is in it, and has not changed since the session ended.")
+		}
 		if res.SessionOpen {
 			fmt.Println("The session was still open when this was exported, so the bundle is not complete.")
 		}
@@ -102,7 +105,7 @@ func runVerifyBundle(args []string) int {
 			fmt.Println("The signatures were not checked. Without the signing key, this shows that the files fit together, but not that they come from your server. Compare the audit events with the copy in your SIEM.")
 		}
 	} else {
-		fmt.Fprintf(os.Stderr, "FAILED: evidence bundle verification failed (%s):\n", res.File)
+		fmt.Fprintf(os.Stderr, "FAILED: this evidence bundle is not complete, or someone has changed it: %s\n", res.File)
 		for _, e := range res.Errors {
 			fmt.Fprintf(os.Stderr, "  - %s\n", e)
 		}

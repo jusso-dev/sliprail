@@ -21,6 +21,9 @@ import (
 	"github.com/jusso-dev/sliprail/internal/store"
 )
 
+// SessionsPaused is what people read if the audit log has to reach the SIEM and does not.
+const SessionsPaused = "Nobody can start a session now, because the audit log does not reach the SIEM. Ask an administrator."
+
 // SinkConfig says where the audit log is sent to, such as Microsoft Sentinel or Wedgetail.
 type SinkConfig struct {
 	Endpoint        string

@@ -433,7 +433,7 @@ func requireExistingRegularFile(path, label string) error {
 
 func runVerifyAudit(args []string) int {
 	fs := flag.NewFlagSet("verify-audit", flag.ContinueOnError)
-	dbPath := fs.String("db", "", "Path to Sliprail SQLite database")
+	dbPath := fs.String("db", "", "Path to Sliprail SQLite database (default: SLIPRAIL_DB_PATH, if there is no --file)")
 	filePath := fs.String("file", "", "Path to exported SliprailAudit_CL JSONL file")
 	hmacEnv := fs.String("hmac-key-env", "SLIPRAIL_AUDIT_HMAC_KEY", "Environment variable holding optional base64 HMAC key")
 	asJSON := fs.Bool("json", false, "Output verification result as JSON")
@@ -441,7 +441,10 @@ func runVerifyAudit(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if (*dbPath == "" && *filePath == "") || (*dbPath != "" && *filePath != "") {
+	if *dbPath == "" && *filePath == "" {
+		*dbPath = os.Getenv("SLIPRAIL_DB_PATH")
+	}
+	if (*dbPath == "") == (*filePath == "") {
 		fmt.Fprintln(os.Stderr, "specify exactly one of --db or --file")
 		return 2
 	}
@@ -484,7 +487,7 @@ func runVerifyAudit(args []string) int {
 	}
 
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "verification error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "the audit log could not be checked: %v\n", err)
 		return 1
 	}
 
@@ -493,10 +496,10 @@ func runVerifyAudit(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
 	} else if res.Valid {
-		fmt.Printf("OK: audit chain verified (%d events, seq %d..%d, head=%s, hmac=%v)\n",
-			res.TotalEvents, res.FirstSeq, res.LastSeq, res.HeadHash, res.HMACChecked)
+		fmt.Printf("OK: the audit log is intact. It has %s, and the hash of the last one is %s. %s\n",
+			count(res.TotalEvents, "event"), res.HeadHash, signatures(res.HMACChecked))
 	} else {
-		fmt.Fprintf(os.Stderr, "FAILED: audit chain invalid at seq %d: %s\n", res.BrokenAtSeq, res.Error)
+		fmt.Fprintf(os.Stderr, "FAILED: the audit log is not intact. The first problem is at event %d: %s\n", res.BrokenAtSeq, res.Error)
 	}
 
 	if !res.Valid {
@@ -657,10 +660,18 @@ func runBackup(args []string) int {
 			"audit":      verified,
 		})
 	} else {
-		fmt.Printf("OK: backed up the database to %s (%d bytes). Its audit log is intact (%d events, latest hash %s, signed: %v)\n",
-			absDst, sizeBytes, verified.TotalEvents, verified.HeadHash, verified.HMACChecked)
+		fmt.Printf("OK: backed up the database to %s (%d bytes). Its audit log is intact, with %s. %s\n",
+			absDst, sizeBytes, count(verified.TotalEvents, "event"), signatures(verified.HMACChecked))
 	}
 	return 0
+}
+
+// signatures says whether the signatures of an audit log were checked, which needs the key of the server.
+func signatures(checked bool) string {
+	if checked {
+		return "Its signatures are right."
+	}
+	return "Its signatures were not checked, because there is no key in SLIPRAIL_AUDIT_HMAC_KEY."
 }
 
 var errSameFile = errors.New("--out must differ from --db")
@@ -727,7 +738,7 @@ func backupDatabase(ctx context.Context, absSrc, absDst string, overwrite bool, 
 		return verified, 0, fmt.Errorf("verify backup audit chain: %w", err)
 	}
 	if !verified.Valid {
-		return verified, 0, fmt.Errorf("FAILED: backup audit chain invalid at seq %d: %s (backup discarded)", verified.BrokenAtSeq, verified.Error)
+		return verified, 0, fmt.Errorf("FAILED: the audit log is not intact, so there is no backup. The first problem is at event %d: %s", verified.BrokenAtSeq, verified.Error)
 	}
 
 	if err := os.Chmod(tmpPath, 0o600); err != nil {
@@ -809,7 +820,7 @@ func runPruneRecordings(args []string) int {
 	res, err := pamSvc.PruneRecordings(context.Background(), *olderThanDays, *dryRun, *force, "cli:prune-recordings")
 	code := 0
 	if err != nil { // it can have deleted others
-		fmt.Fprintf(os.Stderr, "prune recordings failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "not every old recording could be deleted: %v\n", err)
 		if res.CutoffTimestamp == "" {
 			return 1
 		}
@@ -821,11 +832,13 @@ func runPruneRecordings(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
 	} else if res.DryRun {
-		fmt.Printf("DRY-RUN: %d recording(s) older than %d days eligible (%d bytes reclaimable, skipped_unsafe=%d, cutoff=%s)\n",
-			res.EligibleSessions, res.OlderThanDays, res.BytesReclaimed, res.SkippedUnsafe, res.CutoffTimestamp)
+		fmt.Printf("Nothing was deleted. Without --dry-run, this would delete %s from before %s (%d bytes).\n",
+			count(res.EligibleSessions, "recording"), res.CutoffTimestamp, res.BytesReclaimed)
 	} else {
-		fmt.Printf("Deleted %d recording(s) older than %d days (%d bytes reclaimed, skipped_unsafe=%d, cutoff=%s)\n",
-			res.PrunedSessions, res.OlderThanDays, res.BytesReclaimed, res.SkippedUnsafe, res.CutoffTimestamp)
+		fmt.Printf("Deleted %s from before %s (%d bytes).\n", count(res.PrunedSessions, "recording"), res.CutoffTimestamp, res.BytesReclaimed)
+	}
+	if res.SkippedUnsafe > 0 {
+		fmt.Fprintf(os.Stderr, "warning: %s left alone, because the database points to something that is not a file in the recordings folder\n", map[bool]string{true: "1 recording was", false: fmt.Sprintf("%d recordings were", res.SkippedUnsafe)}[res.SkippedUnsafe == 1])
 	}
 	return code
 }

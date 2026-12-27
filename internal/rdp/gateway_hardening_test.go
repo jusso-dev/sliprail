@@ -175,7 +175,7 @@ func TestHandleInternalRedeemRateLimitingAndSIEMDegradedRedemptionBlock(t *testi
 		t.Fatalf("expected audit sink to report degraded state after HTTP 500")
 	}
 
-	if _, err := svc.RedeemTicket(ctx, ticket.LaunchToken); err == nil || !strings.Contains(err.Error(), "SIEM audit sink is degraded") {
+	if _, err := svc.RedeemTicket(ctx, ticket.LaunchToken); err == nil || !strings.Contains(err.Error(), "does not reach the SIEM") {
 		t.Fatalf("expected RedeemTicket blocked when required SIEM sink degrades after issuance, got %v", err)
 	}
 }

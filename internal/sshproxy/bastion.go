@@ -115,7 +115,7 @@ func (g *Gateway) handleIssueBastionTicket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if g.cfg.AuditSinkRequired && g.audit != nil && g.audit.IsSinkDegraded() {
-		api.WriteError(w, http.StatusServiceUnavailable, "privileged sessions are paused while the required SIEM audit sink is degraded")
+		api.WriteError(w, http.StatusServiceUnavailable, audit.SessionsPaused)
 		return
 	}
 	if g.cfg.SSHStrictHostKey && strings.TrimSpace(target.HostKeyFingerprint) == "" {
@@ -134,7 +134,7 @@ func (g *Gateway) handleIssueBastionTicket(w http.ResponseWriter, r *http.Reques
 				Reason:     "SSH strict host key pinning enabled (SLIPRAIL_SSH_STRICT_HOST_KEY=true) and target lacks pinned SHA-256 fingerprint",
 			})
 		}
-		api.WriteError(w, http.StatusForbidden, "SSH strict host key pinning is enabled and this target has no pinned SHA-256 host key fingerprint; probe and pin it in Targets first")
+		api.WriteError(w, http.StatusForbidden, noHostKey(target))
 		return
 	}
 
@@ -515,7 +515,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 
 	grant, target, err := g.pam.ValidateActiveGrant(parentCtx, ticket.grantID, user.ID)
 	if err != nil {
-		writeClientErr("Access grant rejected: " + err.Error())
+		writeClientErr("You cannot connect: " + err.Error())
 		return
 	}
 	if err := g.pam.ValidateSourceIP(parentCtx, target, user, grant.ID, clientIP); err != nil {
@@ -523,7 +523,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 		return
 	}
 	if g.cfg.AuditSinkRequired && g.audit != nil && g.audit.IsSinkDegraded() {
-		writeClientErr("Privileged sessions are paused while the required SIEM audit sink is degraded")
+		writeClientErr(audit.SessionsPaused)
 		return
 	}
 	if g.cfg.SSHStrictHostKey && strings.TrimSpace(target.HostKeyFingerprint) == "" {
@@ -542,7 +542,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 				Reason:     "SSH strict host key pinning enabled (SLIPRAIL_SSH_STRICT_HOST_KEY=true) and target lacks pinned SHA-256 fingerprint",
 			})
 		}
-		writeClientErr("SSH strict host key pinning is enabled and this target has no pinned SHA-256 host key fingerprint")
+		writeClientErr(noHostKey(target))
 		return
 	}
 
@@ -575,7 +575,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 					},
 				})
 			}
-			writeClientErr(fmt.Sprintf("Target %s has exclusive session lock active (held by %s)", target.Name, conflict.Holder.UserEmail))
+			writeClientErr(noSlot(target, conflict))
 			return
 		}
 		if g.audit != nil {
@@ -598,7 +598,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 				},
 			})
 		}
-		writeClientErr(fmt.Sprintf("Concurrent session limit reached (%s: %d/%d)", conflict.Kind, conflict.CurrentCount, conflict.Limit))
+		writeClientErr(noSlot(target, conflict))
 		return
 	}
 	defer g.registry.ReleaseSessionSlot(target.ID, sessionID)
@@ -725,6 +725,15 @@ func (g *Gateway) proxyBastionSessionChannel(
 		Role:     string(user.Role),
 		ClientIP: clientIP,
 	}
+	session := audit.Entry{ActorID: user.ID, ActorEmail: user.Email, ActorRole: string(user.Role), TargetID: target.ID, TargetName: target.Name,
+		SessionID: sessionID, GrantID: grant.ID, ClientIP: clientIP}
+	failed := func(stage startStage, err error, details ...any) string {
+		more := map[string]any{"client_mode": clientMode}
+		for i := 0; i+1 < len(details); i += 2 {
+			more[details[i].(string)] = details[i+1]
+		}
+		return g.notStarted(session, stage, err, more)
+	}
 
 	var (
 		authMethods  []ssh.AuthMethod
@@ -736,14 +745,14 @@ func (g *Gateway) proxyBastionSessionChannel(
 	if target.UseSSHCA {
 		expTime, parseErr := store.ParseTime(grant.ExpiresAt)
 		if parseErr != nil {
-			writeClientErr("Invalid grant expiry timestamp")
+			writeClientErr(failed(stageCertificate, parseErr))
 			return
 		}
 		issuedCert, err = g.broker.IssueEphemeralUserCert(
 			parentCtx, actorCtx, target.SSHCertPrincipal, target.ID, target.Name, sessionID, grant.ID, expTime,
 		)
 		if err != nil {
-			writeClientErr("Sliprail could not make an SSH certificate for this session: " + err.Error())
+			writeClientErr(failed(stageCertificate, err))
 			return
 		}
 		sshUser = issuedCert.Principal
@@ -752,13 +761,14 @@ func (g *Gateway) proxyBastionSessionChannel(
 	} else {
 		secretPayload, credMeta, resolveErr := g.broker.Resolve(parentCtx, actorCtx, target.CredentialID, destination(target), sessionID, grant.ID)
 		if resolveErr != nil {
+			_ = failed(stageCredential, resolveErr)
 			writeClientErr(explainCredentialError(resolveErr))
 			return
 		}
 		authMethods, sshUser, wipeAuth, err = buildSSHAuthMethods(secretPayload, credMeta)
 		secretPayload.Wipe()
 		if err != nil {
-			writeClientErr("SSH authentication setup failed: " + err.Error())
+			writeClientErr(failed(stageCredential, err))
 			return
 		}
 		credProvider = string(credMeta.Provider)
@@ -776,26 +786,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 		wipeAuth()
 	}
 	if err != nil {
-		if g.audit != nil {
-			_, _ = g.audit.Record(context.Background(), audit.Entry{
-				Action:     "session.failed",
-				Outcome:    "failed",
-				Severity:   "medium",
-				ActorID:    user.ID,
-				ActorEmail: user.Email,
-				ActorRole:  string(user.Role),
-				TargetID:   target.ID,
-				TargetName: target.Name,
-				SessionID:  sessionID,
-				GrantID:    grant.ID,
-				ClientIP:   clientIP,
-				Details: map[string]any{
-					"client_mode": clientMode,
-					"error":       err.Error(),
-					"host_key":    presentedFingerprint,
-				},
-			})
-		}
+		_ = failed(stageSignIn, err, "host_key", presentedFingerprint)
 		writeClientErr(explainSSHError(err, target))
 		return
 	}
@@ -803,45 +794,45 @@ func (g *Gateway) proxyBastionSessionChannel(
 
 	upSession, err := upClient.NewSession()
 	if err != nil {
-		writeClientErr("Failed to create upstream SSH session: " + err.Error())
+		writeClientErr(failed(stageSession, err))
 		return
 	}
 	defer upSession.Close()
 
-	startRemote := func() error { return upSession.RequestSubsystem(sftpSubsystem) }
+	startRemote, remoteStage := func() error { return upSession.RequestSubsystem(sftpSubsystem) }, stageFiles
 	if !fileTransfer {
-		startRemote = upSession.Shell
+		startRemote, remoteStage = upSession.Shell, stageShell
 		modes := ssh.TerminalModes{
 			ssh.ECHO:          1,
 			ssh.TTY_OP_ISPEED: 14400,
 			ssh.TTY_OP_OSPEED: 14400,
 		}
 		if err := upSession.RequestPty(termType, rows, cols, modes); err != nil {
-			writeClientErr("Upstream PTY allocation failed: " + err.Error())
+			writeClientErr(failed(stageTerminal, err))
 			return
 		}
 	}
 
 	stdinPipe, err := upSession.StdinPipe()
 	if err != nil {
-		writeClientErr("Upstream stdin unavailable")
+		writeClientErr(failed(stageSession, err))
 		return
 	}
 	stdoutPipe, err := upSession.StdoutPipe()
 	if err != nil {
-		writeClientErr("Upstream stdout unavailable")
+		writeClientErr(failed(stageSession, err))
 		return
 	}
 	stderrPipe, err := upSession.StderrPipe()
 	if err != nil {
-		writeClientErr("Upstream stderr unavailable")
+		writeClientErr(failed(stageSession, err))
 		return
 	}
 
 	title = fmt.Sprintf("Sliprail %s: %s -> %s (%s)", title, user.Email, target.Name, target.Environment)
 	recorder, recordingKey, err := StartRecording(g.pam, g.cfg.RecordingsDir, sessionID, title, cols, rows, g.cfg.MaxRecordingBytes)
 	if err != nil {
-		writeClientErr("Session recorder failed to initialise: " + err.Error())
+		writeClientErr(failed(stageRecording, err))
 		return
 	}
 
@@ -866,7 +857,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 		if recPath != "" {
 			_ = os.Remove(recPath)
 		}
-		writeClientErr("Failed to persist session record")
+		writeClientErr(failed(stageDatabase, err))
 		return
 	}
 
@@ -876,27 +867,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 			_ = os.Remove(recPath)
 		}
 		_ = g.pam.FinalizeSession(context.Background(), sessionID, pam.SessionFailed, "", "", 0, 0, "system", err.Error())
-		if g.audit != nil {
-			_, _ = g.audit.Record(context.Background(), audit.Entry{
-				Action:     "session.failed",
-				Outcome:    "failed",
-				Severity:   "medium",
-				ActorID:    user.ID,
-				ActorEmail: user.Email,
-				ActorRole:  string(user.Role),
-				TargetID:   target.ID,
-				TargetName: target.Name,
-				SessionID:  sessionID,
-				GrantID:    grant.ID,
-				ClientIP:   clientIP,
-				Details: map[string]any{
-					"client_mode": clientMode,
-					"error":       err.Error(),
-					"stage":       "remote_start",
-				},
-			})
-		}
-		writeClientErr("The host did not start the session: " + err.Error())
+		writeClientErr(failed(remoteStage, err))
 		return
 	}
 

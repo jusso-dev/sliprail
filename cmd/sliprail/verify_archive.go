@@ -73,14 +73,13 @@ func runVerifyArchive(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
 	} else if res.Valid {
-		windowDesc := "full-ledger"
+		fmt.Printf("OK: this audit archive is intact: %s\n", res.File)
+		fmt.Printf("It has the whole audit log up to event %d. %s\n", res.CheckpointSeq, signatures(res.HMACChecked))
 		if res.WindowIncluded {
-			windowDesc = fmt.Sprintf("window=%d", res.WindowEventsVerified)
+			fmt.Printf("%s of the time that was asked for.\n", map[bool]string{true: "1 event is", false: fmt.Sprintf("%d events are", res.WindowEventsVerified)}[res.WindowEventsVerified == 1])
 		}
-		fmt.Printf("OK: signed audit archive verified (%s | files=%d events=%d seq=1..%d %s hmac=%t)\n",
-			res.File, res.FilesVerified, res.LedgerEventsVerified, res.CheckpointSeq, windowDesc, res.HMACChecked)
 	} else {
-		fmt.Fprintf(os.Stderr, "FAILED: audit archive verification failed (%s):\n", res.File)
+		fmt.Fprintf(os.Stderr, "FAILED: this audit archive is not complete, or someone has changed it: %s\n", res.File)
 		for _, e := range res.Errors {
 			fmt.Fprintf(os.Stderr, "  - %s\n", e)
 		}

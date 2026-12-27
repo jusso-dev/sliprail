@@ -216,7 +216,7 @@ func (s *Service) IssueTicket(ctx context.Context, user *auth.User, clientIP, gr
 			ClientIP:   clientIP,
 			Reason:     "audit_sink_degraded",
 		})
-		return LaunchTicket{}, errors.New("privileged sessions are paused while the required SIEM audit sink is degraded")
+		return LaunchTicket{}, errors.New(audit.SessionsPaused)
 	}
 
 	sessionID := uuid.NewString()
@@ -374,7 +374,7 @@ func (s *Service) RedeemTicket(ctx context.Context, launchToken string) (*Broker
 	// Re-verify SIEM sink health so raw RDP credentials are not released if the required
 	// external SIEM sink degraded between launch-ticket issuance and gateway redemption.
 	if s.cfg.AuditSinkRequired && s.audit != nil && s.audit.IsSinkDegraded() {
-		return nil, errors.New("privileged sessions are paused while the required SIEM audit sink is degraded")
+		return nil, errors.New(audit.SessionsPaused)
 	}
 
 	// Re-verify grant, emergency freeze (honouring BlockBreakGlass), target maintenance status,

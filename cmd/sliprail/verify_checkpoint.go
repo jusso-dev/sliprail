@@ -101,10 +101,10 @@ func runVerifyCheckpoint(args []string) int {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
 	} else if res.Valid {
-		fmt.Printf("OK: audit checkpoint verified (anchored seq=%d hash=%s matched inside ledger seq=1..%d, hmac=%t)\n",
-			res.CheckpointSeq, res.CheckpointHead, res.LedgerLastSeq, res.HMACChecked)
+		fmt.Printf("OK: the audit log still has everything from the time of this checkpoint, up to event %d. It has %s now. %s\n",
+			res.CheckpointSeq, count(res.LedgerLastSeq, "event"), signatures(res.HMACChecked))
 	} else {
-		fmt.Fprintf(os.Stderr, "FAILED: audit checkpoint verification failed: %s\n", res.Error)
+		fmt.Fprintf(os.Stderr, "FAILED: the audit log does not fit this checkpoint, so someone may have changed or replaced it: %s\n", res.Error)
 	}
 
 	if !res.Valid {

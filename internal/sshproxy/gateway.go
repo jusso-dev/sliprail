@@ -298,7 +298,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 				Reason:     "SSH strict host key pinning enabled (SLIPRAIL_SSH_STRICT_HOST_KEY=true) and target lacks pinned SHA-256 fingerprint",
 			})
 		}
-		g.refuse(w, r, http.StatusForbidden, target.Name+" cannot be used yet, because its host key is not saved. Ask an administrator to edit it under Targets.")
+		g.refuse(w, r, http.StatusForbidden, noHostKey(target))
 		return
 	}
 
@@ -316,7 +316,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 			ClientIP:   clientIP,
 			Reason:     "audit_sink_degraded",
 		})
-		g.refuse(w, r, http.StatusServiceUnavailable, "Nobody can start a session now, because the audit log does not reach the SIEM. Ask an administrator.")
+		g.refuse(w, r, http.StatusServiceUnavailable, audit.SessionsPaused)
 		return
 	}
 
@@ -352,7 +352,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 					},
 				})
 			}
-			g.refuse(w, r, http.StatusConflict, fmt.Sprintf("%s allows one session at a time, and %s is using it now.", target.Name, conflict.Holder.UserEmail))
+			g.refuse(w, r, http.StatusConflict, noSlot(target, conflict))
 			return
 		}
 		if g.audit != nil {
@@ -375,11 +375,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 				},
 			})
 		}
-		if conflict.Kind == SlotConflictUserLimit {
-			g.refuse(w, r, http.StatusTooManyRequests, fmt.Sprintf("You have %d open sessions, and the limit is %d. End one before you open another.", conflict.CurrentCount, conflict.Limit))
-		} else {
-			g.refuse(w, r, http.StatusTooManyRequests, fmt.Sprintf("All %d sessions that this server allows are in use. Try again when one has ended.", conflict.Limit))
-		}
+		g.refuse(w, r, http.StatusTooManyRequests, noSlot(target, conflict))
 		return
 	}
 	defer g.registry.ReleaseSessionSlot(target.ID, sessionID)
@@ -421,6 +417,15 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		Role:     string(user.Role),
 		ClientIP: clientIP,
 	}
+	session := audit.Entry{ActorID: user.ID, ActorEmail: user.Email, ActorRole: string(user.Role), TargetID: target.ID, TargetName: target.Name,
+		SessionID: sessionID, GrantID: grant.ID, ClientIP: clientIP}
+	failed := func(stage startStage, err error, details ...any) string {
+		more := map[string]any{}
+		for i := 0; i+1 < len(details); i += 2 {
+			more[details[i].(string)] = details[i+1]
+		}
+		return g.notStarted(session, stage, err, more)
+	}
 
 	if target.UseSSHCA {
 		sendWS(wsServerMessage{
@@ -429,7 +434,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		})
 		expTime, parseErr := store.ParseTime(grant.ExpiresAt)
 		if parseErr != nil {
-			sendWS(wsServerMessage{Type: "error", Message: "Invalid grant expiry timestamp"})
+			sendWS(wsServerMessage{Type: "error", Message: failed(stageCertificate, parseErr)})
 			_ = wsConn.Close(websocket.StatusInternalError, "invalid grant expiry")
 			return
 		}
@@ -437,7 +442,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 			ctx, actorCtx, target.SSHCertPrincipal, target.ID, target.Name, sessionID, grant.ID, expTime,
 		)
 		if err != nil {
-			sendWS(wsServerMessage{Type: "error", Message: "Sliprail could not make an SSH certificate for this session: " + err.Error()})
+			sendWS(wsServerMessage{Type: "error", Message: failed(stageCertificate, err)})
 			_ = wsConn.Close(websocket.StatusInternalError, "ssh ca error")
 			return
 		}
@@ -452,6 +457,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 
 		secretPayload, credMeta, resolveErr := g.broker.Resolve(ctx, actorCtx, target.CredentialID, destination(target), sessionID, grant.ID)
 		if resolveErr != nil {
+			_ = failed(stageCredential, resolveErr)
 			sendWS(wsServerMessage{Type: "error", Message: explainCredentialError(resolveErr)})
 			_ = wsConn.Close(websocket.StatusInternalError, "credential error")
 			return
@@ -460,7 +466,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		authMethods, sshUser, wipeAuth, err = buildSSHAuthMethods(secretPayload, credMeta)
 		secretPayload.Wipe()
 		if err != nil {
-			sendWS(wsServerMessage{Type: "error", Message: "SSH authentication setup failed: " + err.Error()})
+			sendWS(wsServerMessage{Type: "error", Message: failed(stageCredential, err)})
 			_ = wsConn.Close(websocket.StatusInternalError, "auth setup error")
 			return
 		}
@@ -485,22 +491,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		wipeAuth()
 	}
 	if err != nil {
-		if g.audit != nil {
-			_, _ = g.audit.Record(context.Background(), audit.Entry{
-				Action:     "session.failed",
-				Outcome:    "failed",
-				Severity:   "medium",
-				ActorID:    user.ID,
-				ActorEmail: user.Email,
-				ActorRole:  string(user.Role),
-				TargetID:   target.ID,
-				TargetName: target.Name,
-				SessionID:  sessionID,
-				GrantID:    grant.ID,
-				ClientIP:   clientIP,
-				Details:    map[string]any{"error": err.Error(), "host_key": presentedFingerprint},
-			})
-		}
+		_ = failed(stageSignIn, err, "host_key", presentedFingerprint)
 		sendWS(wsServerMessage{Type: "error", Message: explainSSHError(err, target)})
 		_ = wsConn.Close(websocket.StatusInternalError, "ssh dial failed")
 		return
@@ -509,7 +500,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	sshSession, err := sshClient.NewSession()
 	if err != nil {
-		sendWS(wsServerMessage{Type: "error", Message: "Failed to create SSH session: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageSession, err)})
 		return
 	}
 	defer sshSession.Close()
@@ -520,30 +511,30 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		ssh.TTY_OP_OSPEED: 14400,
 	}
 	if err := sshSession.RequestPty("xterm-256color", rows, cols, modes); err != nil {
-		sendWS(wsServerMessage{Type: "error", Message: "PTY allocation failed: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageTerminal, err)})
 		return
 	}
 
 	stdinPipe, err := sshSession.StdinPipe()
 	if err != nil {
-		sendWS(wsServerMessage{Type: "error", Message: "SSH stdin unavailable: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageSession, err)})
 		return
 	}
 	stdoutPipe, err := sshSession.StdoutPipe()
 	if err != nil {
-		sendWS(wsServerMessage{Type: "error", Message: "SSH stdout unavailable: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageSession, err)})
 		return
 	}
 	stderrPipe, err := sshSession.StderrPipe()
 	if err != nil {
-		sendWS(wsServerMessage{Type: "error", Message: "SSH stderr unavailable: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageSession, err)})
 		return
 	}
 
 	title := fmt.Sprintf("Sliprail PAM: %s -> %s (%s)", user.Email, target.Name, target.Environment)
 	recorder, recordingKey, err := StartRecording(g.pam, g.cfg.RecordingsDir, sessionID, title, cols, rows, g.cfg.MaxRecordingBytes)
 	if err != nil {
-		sendWS(wsServerMessage{Type: "error", Message: "Session recorder failed to initialise: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageRecording, err)})
 		return
 	}
 
@@ -568,7 +559,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		if recPath != "" {
 			_ = os.Remove(recPath)
 		}
-		sendWS(wsServerMessage{Type: "error", Message: "Failed to persist session record: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageDatabase, err)})
 		return
 	}
 
@@ -578,23 +569,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 			_ = os.Remove(recPath)
 		}
 		_ = g.pam.FinalizeSession(context.Background(), sessionID, pam.SessionFailed, "", "", 0, 0, "system", err.Error())
-		if g.audit != nil {
-			_, _ = g.audit.Record(context.Background(), audit.Entry{
-				Action:     "session.failed",
-				Outcome:    "failed",
-				Severity:   "medium",
-				ActorID:    user.ID,
-				ActorEmail: user.Email,
-				ActorRole:  string(user.Role),
-				TargetID:   target.ID,
-				TargetName: target.Name,
-				SessionID:  sessionID,
-				GrantID:    grant.ID,
-				ClientIP:   clientIP,
-				Details:    map[string]any{"error": err.Error(), "stage": "remote_shell"},
-			})
-		}
-		sendWS(wsServerMessage{Type: "error", Message: "Failed to start remote shell: " + err.Error()})
+		sendWS(wsServerMessage{Type: "error", Message: failed(stageShell, err)})
 		return
 	}
 

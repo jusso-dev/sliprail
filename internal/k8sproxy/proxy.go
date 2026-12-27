@@ -137,7 +137,7 @@ func (s *Service) handleKubeconfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.cfg.AuditSinkRequired && s.audit != nil && s.audit.IsSinkDegraded() {
-		api.WriteError(w, http.StatusServiceUnavailable, "privileged sessions are paused while the required SIEM audit sink is degraded")
+		api.WriteError(w, http.StatusServiceUnavailable, audit.SessionsPaused)
 		return
 	}
 
