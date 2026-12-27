@@ -18,7 +18,21 @@ Sliprail does not draw the desktop itself. That is the job of **guacd**, the con
 
 ## Set it up
 
-You need guacd 1.5 or later with RDP support. These steps use its container image, `guacamole/guacd`, and fit an install with systemd from the [deployment guide](deployment.md). Some Linux distributions have a package too, but it can be too old, and Ubuntu 26.04 has none.
+You need guacd 1.5 or later with RDP support. These steps use its container image, `guacamole/guacd`. Some Linux distributions have a package too, but it can be too old, and Ubuntu 26.04 has none.
+
+Steps 1 to 3 are for an install with systemd from the [deployment guide](deployment.md). **With Docker Compose**, do this instead. It needs Docker Engine 26 and Docker Compose 2.26 or later. Add a line to `.env`:
+
+```env
+COMPOSE_FILE=docker-compose.yml:docker-compose.rdp.yml
+```
+
+Then start the services again, and go on with step 4:
+
+```sh
+docker compose up --build -d --wait
+```
+
+The second file starts guacd. guacd gets only the recordings folder, not the database or the vault key, and only Sliprail can reach it.
 
 ### 1. Share the recordings folder
 
@@ -76,6 +90,8 @@ sudo update-ca-certificates
 sudo docker restart guacd
 ```
 
+With Docker Compose, the last command is `docker compose restart guacd`.
+
 ### 5. Add the target and try it
 
 1. Under **Credentials**, add an **RDP password**, with the Active Directory domain if there is one. Enter the host under **Use only for these hosts**.
@@ -106,7 +122,7 @@ guacenc -s 1280x800 sliprail-session-<id>.guac
 | "The server did not accept the connection", "did not answer" or "was not found" | The target's host and port, and that guacd can reach them. A firewall can let Sliprail through but not guacd. |
 | The desktop no longer moves | The host may have stopped. guacd 1.6.0 does not always notice. End the session, then open the desktop again. |
 
-The audit log has more detail under `session.failed`, with the error from guacd in its own words. `docker logs guacd` has the rest.
+The audit log has more detail under `session.failed`, with the error from guacd in its own words. `docker logs guacd`, or `docker compose logs guacd`, has the rest.
 
 ## Use a gateway of your own
 

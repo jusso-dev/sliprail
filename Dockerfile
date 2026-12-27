@@ -21,8 +21,8 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/sliprail ./cmd/sliprail
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata \
-  && addgroup -S sliprail \
-  && adduser -S -G sliprail -h /data sliprail \
+  && addgroup -S -g 101 sliprail \
+  && adduser -S -u 100 -G sliprail -h /data sliprail \
   && mkdir -p /data/recordings \
   && chmod 0700 /data /data/recordings \
   && chown -R sliprail:sliprail /data

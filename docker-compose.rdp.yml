@@ -1,0 +1,65 @@
+# Adds guacd, the service that opens and records remote desktops. See docs/rdp-gateway.md.
+# Put this in .env, so that every docker compose command uses both files:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.rdp.yml
+services:
+  sliprail:
+    environment:
+      SLIPRAIL_GUACD_ADDR: "guacd:4822"
+    depends_on:
+      recordings-folder:
+        condition: service_completed_successfully
+    networks:
+      - sliprail_internal
+      - desktops
+
+  # guacd writes the recordings, so its group may add files to their folder. It cannot read or delete the ones that Sliprail has encrypted.
+  recordings-folder:
+    image: sliprail:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["chmod", "3770", "/data/recordings"]
+    network_mode: none
+    cap_drop:
+      - ALL
+    volumes:
+      - sliprail_data:/data
+
+  guacd:
+    image: guacamole/guacd:1.6.0
+    restart: unless-stopped
+    user: "4822:101" # a user of its own, and the group of Sliprail
+    environment:
+      HOME: /tmp
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    depends_on:
+      recordings-folder:
+        condition: service_completed_successfully
+    volumes:
+      # Only the recordings, at the same path as in Sliprail. The database and the vault key stay out of reach.
+      - type: volume
+        source: sliprail_data
+        target: /data/recordings
+        volume:
+          subpath: recordings
+      # The certificate authorities of this server. The desktops need a certificate from one of them.
+      - "${SLIPRAIL_CA_CERTS:-/etc/ssl/certs}:/etc/ssl/certs:ro"
+    healthcheck: # the one of the image says nothing for five minutes
+      test: ["CMD", "nc", "-z", "127.0.0.1", "4822"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    # guacd has no sign-in of its own, so nothing else is on this network, and no port is published.
+    networks:
+      - desktops
+
+networks:
+  desktops:
+    driver: bridge

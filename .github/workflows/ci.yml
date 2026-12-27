@@ -81,7 +81,7 @@ jobs:
           tests=$(/tmp/ssh.test -test.list . | grep -E '^(Test|Fuzz|Example)' | awk 'NR % 3 == ${{ matrix.part }}' | paste -sd'|')
           /tmp/ssh.test -test.timeout 25m -test.parallel 8 -test.run "^($tests)\$"
 
-  # What the README says under "Try it", and then the whole stack: people, sessions, the command line, and a backup.
+  # What the README says under "Try it", and then the whole stack: people, sessions, the command line, a backup, and remote desktop.
   docker-compose:
     runs-on: ubuntu-latest
     steps:
@@ -96,6 +96,31 @@ jobs:
         run: |
           cp .env.example .env
           ./scripts/e2e-compose-smoke.sh
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Open a real desktop with guacd
+        env:
+          SCREENSHOT_DIR: /tmp/sliprail-screenshots
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          ./scripts/e2e-compose-desktop.sh
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-desktop-compose
+          path: /tmp/sliprail-screenshots
+          if-no-files-found: ignore
 
   # The commands of the deployment, operations, and remote desktop guides, on a real Linux server with systemd, nginx, and guacd.
   linux-install:
