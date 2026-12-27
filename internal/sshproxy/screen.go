@@ -511,6 +511,9 @@ func (s *screen) put(r rune) {
 		s.rows[s.row].wrapped, s.rows[s.row].width = true, s.cols
 		s.col, s.wrapNext = 0, false
 	}
+	if s.rows[s.row].wrapped && !s.fullScreen {
+		s.endOldLine()
+	}
 	if s.insert {
 		s.insertCells(width)
 	}
@@ -875,6 +878,22 @@ func (s *screen) useFullScreen(on bool) {
 	s.rows, s.row, s.col = s.mainRows, s.mainRow, min(s.mainCol, s.cols-1)
 	s.mainRows = nil
 	s.row = max(s.row, s.origin())
+}
+
+// endOldLine is called before text goes to the cursor's row. A shell clears the rows that a longer line had needed, as when someone
+// goes back in the history, and later the output of a shorter one starts there. That is not a part of the command. Only a full
+// row can go on in the next one.
+func (s *screen) endOldLine() {
+	for row := s.row; row > 0 && row < len(s.rows) && s.rows[row].wrapped; row++ {
+		if slices.ContainsFunc(s.rows[row].cells, func(cell rune) bool { return !isBlank(cell) }) {
+			return
+		}
+		above, width := s.rows[row-1].cells, s.rows[row].width
+		if row == s.row && len(above) >= width-1 && slices.ContainsFunc(above[max(0, width-2):], func(cell rune) bool { return cell != 0 }) {
+			return // a wide character can leave the last column free
+		}
+		s.rows[row].wrapped = false
+	}
 }
 
 func (s *screen) eraseBelow() {
