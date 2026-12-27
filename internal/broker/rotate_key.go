@@ -249,11 +249,21 @@ var ErrVaultKeyMismatch = errors.New("the vault key does not open the stored cre
 // CheckVaultKey is called when the server starts. With the wrong key every connection would fail, and new
 // secrets would be stored under a second key.
 func CheckVaultKey(ctx context.Context, st *store.Store, vaultKey []byte) error {
+	return CheckVaultKeyIn(ctx, st.DB(), vaultKey)
+}
+
+// Querier is a database, or a connection with a change that is not finished yet.
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// CheckVaultKeyIn is CheckVaultKey for a change that must not be made if somebody has changed the vault key meanwhile.
+func CheckVaultKeyIn(ctx context.Context, db Querier, vaultKey []byte) error {
 	cipher, err := vault.NewCipher(vaultKey)
 	if err != nil {
 		return err
 	}
-	rows, err := st.DB().QueryContext(ctx, `
+	rows, err := db.QueryContext(ctx, `
 		SELECT 'sliprail:user_totp:' || id, '', totp_secret_ct, totp_secret_nonce FROM users WHERE length(totp_secret_ct) > 0
 		UNION ALL SELECT ?, '', ciphertext, nonce FROM ssh_ca_keys WHERE id = ?
 		UNION ALL SELECT id, kind, ciphertext, nonce FROM credentials WHERE provider = 'local'`, sshUserCAAAD, sshUserCAID)
@@ -286,17 +296,17 @@ func CheckVaultKey(ctx context.Context, st *store.Store, vaultKey []byte) error 
 	if stored {
 		return ErrVaultKeyMismatch
 	}
-	return checkRecordingKeys(ctx, st, vaultKey, 20)
+	return checkRecordingKeys(ctx, db, vaultKey, 20)
 }
 
 // checkRecordingKeys opens the keys of the latest recordings. An installation without local credentials has nothing else that is
 // sealed with the vault key.
-func checkRecordingKeys(ctx context.Context, st *store.Store, vaultKey []byte, limit int) error {
+func checkRecordingKeys(ctx context.Context, db Querier, vaultKey []byte, limit int) error {
 	keys, err := recfile.NewKeys(vaultKey)
 	if err != nil {
 		return err
 	}
-	rows, err := st.DB().QueryContext(ctx, `SELECT id, recording_key FROM pam_sessions WHERE recording_key != '' ORDER BY started_at DESC LIMIT ?`, limit)
+	rows, err := db.QueryContext(ctx, `SELECT id, recording_key FROM pam_sessions WHERE recording_key != '' ORDER BY started_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil // a backup from an earlier version
 	}
@@ -407,7 +417,7 @@ func VerifyVaultDecryption(ctx context.Context, st *store.Store, vaultKey []byte
 	}
 	uRows.Close()
 
-	return rep, checkRecordingKeys(ctx, st, vaultKey, 20)
+	return rep, checkRecordingKeys(ctx, st.DB(), vaultKey, 20)
 }
 
 // resealRecordingKeys seals the key of each encrypted recording with the new vault key. The recordings do not change.

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jusso-dev/sliprail/internal/broker"
 	"github.com/jusso-dev/sliprail/internal/recfile"
 	"github.com/jusso-dev/sliprail/internal/store"
 )
@@ -72,13 +73,16 @@ func sealedPath(path string) string {
 // database knows its key. Another process can do the same at the same time, and then one of them has nothing to do.
 func (s *Service) EncryptFinishedRecording(ctx context.Context, sessionID string) error {
 	err := s.encryptFinishedRecording(ctx, sessionID)
-	if err != nil {
+	if err != nil && !errors.Is(err, errPlainFileStays) {
 		if now, e := s.GetSession(ctx, sessionID); e == nil && now.RecordingKey != "" {
 			return nil
 		}
 	}
 	return err
 }
+
+// errPlainFileStays means that a recording is encrypted, but can still be read without a key.
+var errPlainFileStays = errors.New("the recording is encrypted, but the file without encryption is still there")
 
 func (s *Service) encryptFinishedRecording(ctx context.Context, sessionID string) error {
 	ses, err := s.GetSession(ctx, sessionID)
@@ -113,39 +117,66 @@ func (s *Service) encryptFinishedRecording(ctx context.Context, sessionID string
 		_ = os.Remove(path)
 		return fmt.Errorf("the encrypted copy cannot be read again: %w", errors.Join(err, recfile.ErrChanged))
 	}
-	res, err := s.saveForGood(ctx, `UPDATE pam_sessions SET recording_path = ?, recording_key = ? WHERE id = ? AND recording_path = ? AND recording_key = ''`,
-		path, sealed, ses.ID, ses.RecordingPath)
-	if err == nil {
-		if n, _ := res.RowsAffected(); n != 1 {
-			err = errors.New("the session has changed meanwhile")
+	err = s.saveForGood(ctx, func(ctx context.Context, conn *sql.Conn) error {
+		// If the vault key was changed meanwhile, this key is sealed with the old one, and nobody could open the recording again.
+		if err := broker.CheckVaultKeyIn(ctx, conn, s.ticketSecret); err != nil {
+			return err
 		}
-	}
+		return changeOne(conn.ExecContext(ctx, `UPDATE pam_sessions SET recording_path = ?, recording_key = ? WHERE id = ? AND recording_path = ? AND recording_key = ''`,
+			path, sealed, ses.ID, ses.RecordingPath))
+	})
 	if err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("save the key of the recording: %w", err)
 	}
 	if _, err := os.Lstat(path); err != nil { // a server that has just started took it for a leftover
-		_, undo := s.saveForGood(ctx, `UPDATE pam_sessions SET recording_path = ?, recording_key = '' WHERE id = ? AND recording_path = ?`, ses.RecordingPath, ses.ID, path)
+		undo := s.saveForGood(ctx, func(ctx context.Context, conn *sql.Conn) error {
+			return changeOne(conn.ExecContext(ctx, `UPDATE pam_sessions SET recording_path = ?, recording_key = '' WHERE id = ? AND recording_path = ?`, ses.RecordingPath, ses.ID, path))
+		})
 		return errors.Join(errors.New("the encrypted copy has gone, so the recording stays as it is"), undo)
 	}
 	if err := os.Remove(ses.RecordingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("the recording is encrypted, but the file without encryption is still there: %w", err)
+		return fmt.Errorf("%w: %w", errPlainFileStays, err)
+	}
+	return nil
+}
+
+// changeOne reports an error if a change did not find its session as expected.
+func changeOne(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(errors.New("the session has changed meanwhile"), err)
 	}
 	return nil
 }
 
 // saveForGood makes a change that is on the disk when it returns. Otherwise a power cut could undo it after the plain file is gone.
-func (s *Service) saveForGood(ctx context.Context, query string, args ...any) (sql.Result, error) {
+// Nobody else can change the database while it runs.
+func (s *Service) saveForGood(ctx context.Context, change func(ctx context.Context, conn *sql.Conn) error) error {
+	ctx = context.WithoutCancel(ctx) // the driver can report that a change was cancelled which is already on the disk
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, `PRAGMA synchronous = FULL`); err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA synchronous = NORMAL`) }()
-	return conn.ExecContext(ctx, query, args...)
+	defer func() { _, _ = conn.ExecContext(ctx, `PRAGMA synchronous = NORMAL`) }()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	if err := change(ctx, conn); err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		return err
+	}
+	return nil
 }
 
 func encryptInto(path, from string, key []byte) error {
@@ -231,15 +262,16 @@ func (s *Service) notEncrypted(ctx context.Context, and string) (ids []string, e
 // findMovedRecordings corrects the path of recordings that are now in the recordings folder, for example after a restore on another
 // server. Any other path outside the folder stays, and is refused when somebody wants to open it.
 func (s *Service) findMovedRecordings(ctx context.Context) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, recording_path FROM pam_sessions WHERE recording_path != ''`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, recording_path, recording_key, recording_sha256 FROM pam_sessions WHERE recording_path != ''`)
 	if err != nil {
 		log.Printf("recordings that were moved: %v", err)
 		return
 	}
-	moved := map[string][2]string{}
+	type found struct{ path, now, key, sha string }
+	moved := map[string]found{}
 	for rows.Next() {
-		var id, path string
-		if err := rows.Scan(&id, &path); err != nil {
+		var id, path, key, sha string
+		if err := rows.Scan(&id, &path, &key, &sha); err != nil {
 			break
 		}
 		now := filepath.Join(s.recordingsDir, filepath.Base(path))
@@ -247,18 +279,26 @@ func (s *Service) findMovedRecordings(ctx context.Context) {
 			continue
 		}
 		if info, err := os.Lstat(now); err == nil && info.Mode().IsRegular() {
-			moved[id] = [2]string{path, now}
+			moved[id] = found{path, now, key, sha}
 		}
 	}
 	rows.Close()
-	for id, path := range moved {
-		if _, err := s.db.ExecContext(ctx, `UPDATE pam_sessions SET recording_path = ? WHERE id = ? AND recording_path = ?`, path[1], id, path[0]); err != nil {
+	changed := 0
+	for id, f := range moved {
+		if _, err := os.Lstat(f.path); err == nil && f.sha != "" { // it is still there too, so this can be an older or a damaged copy
+			if got, _, err := s.hashRecording(f.now, id, f.key); err != nil || got != f.sha {
+				log.Printf("%s is not the recording of session %s, so %s is still used", f.now, id, f.path)
+				continue
+			}
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE pam_sessions SET recording_path = ? WHERE id = ? AND recording_path = ?`, f.now, id, f.path); err != nil {
 			log.Printf("recordings that were moved: %v", err)
 			return
 		}
+		changed++
 	}
-	if len(moved) > 0 {
-		log.Printf("%d recordings were moved to %s, and are found there now", len(moved), s.recordingsDir)
+	if changed > 0 {
+		log.Printf("%d recordings were moved to %s, and are found there now", changed, s.recordingsDir)
 	}
 }
 
@@ -289,7 +329,7 @@ func (s *Service) removeLeftover(ctx context.Context, path string) error {
 		return err
 	}
 	name := filepath.Base(path)
-	switch filepath.Base(ses.RecordingPath) { // the folder can have another name by now
+	switch base := filepath.Base(ses.RecordingPath); base { // the folder can have another name by now
 	case name: // the copy is in use. The original goes only if the copy really is the same recording
 		got, _, err := s.hashRecording(path, ses.ID, ses.RecordingKey)
 		if err != nil || got != ses.RecordingSHA256 {
@@ -298,6 +338,9 @@ func (s *Service) removeLeftover(ctx context.Context, path string) error {
 		log.Printf("deleting %s, because %s is the same recording, encrypted", filepath.Base(original), name)
 		return os.Remove(original)
 	case filepath.Base(original):
+		if got, _, err := s.hashRecording(original, ses.ID, ""); ses.RecordingSHA256 != "" && (err != nil || got != ses.RecordingSHA256) {
+			return fmt.Errorf("%s is not what was recorded, so %s stays: %w", base, name, errors.Join(err, recfile.ErrChanged))
+		}
 		return s.removeUnusedCopy(ctx, path, ses)
 	}
 	return nil

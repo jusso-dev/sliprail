@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/jusso-dev/sliprail/internal/audit"
 	"github.com/jusso-dev/sliprail/internal/auth"
+	"github.com/jusso-dev/sliprail/internal/recfile"
 	"github.com/jusso-dev/sliprail/internal/store"
 )
 
@@ -945,6 +947,18 @@ func (s *Service) RevokeAllForUser(ctx context.Context, userID, actorEmail, reas
 	return revokedGrants, killedSessions
 }
 
+// hashFinished is hashRecording for a session that has just been cut off. If guacd writes the recording, it can go on for a moment.
+func (s *Service) hashFinished(path, session, sealed string) (sha string, size int64, err error) {
+	if sealed != "" || filepath.Ext(path) != ".guac" {
+		return s.hashRecording(path, session, sealed)
+	}
+	err = recfile.WhenFinished(path, func() (err error) {
+		sha, size, err = s.hashRecording(path, session, sealed)
+		return err
+	})
+	return sha, size, err
+}
+
 // RecoverOrphanedSessions cleans up any sessions left in 'active' state after an abrupt crash or restart.
 // If an unsealed partial .cast recording file exists on disk, it computes and stores its SHA-256 digest and byte size
 // without mutating the evidence file, transitions the row to 'failed', and appends a session.recovered audit event.
@@ -984,11 +998,29 @@ func (s *Service) RecoverOrphanedSessions(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
+	// guacd can still be writing the recordings of desktops that were open. All of them are waited for at the same time.
+	type hashed struct {
+		sha   string
+		bytes int64
+		err   error
+	}
+	hashes := make([]hashed, len(orphans))
+	var wg sync.WaitGroup
+	for i, o := range orphans {
+		if o.recordingPath != "" && (s.recordingsDir == "" || recordingPathWithinDir(s.recordingsDir, o.recordingPath)) {
+			wg.Go(func() {
+				h := &hashes[i]
+				h.sha, h.bytes, h.err = s.hashFinished(o.recordingPath, o.id, o.recordingKey)
+			})
+		}
+	}
+	wg.Wait()
+
 	const reason = "Recovered orphaned active session after unclean server restart"
 	nowStr := store.FormatTime(s.nowUTC())
 	recovered := 0
 
-	for _, o := range orphans {
+	for i, o := range orphans {
 		recSHA := o.recordingSHA256
 		recBytes := o.recordingBytes
 		recordingFound := false
@@ -1013,11 +1045,11 @@ func (s *Service) RecoverOrphanedSessions(ctx context.Context) (int, error) {
 						},
 					})
 				}
-			} else if digest, nBytes, hashErr := s.hashRecording(o.recordingPath, o.id, o.recordingKey); hashErr == nil {
+			} else if h := hashes[i]; h.err == nil {
 				recordingFound = true
 				if recSHA == "" {
-					recSHA = digest
-					recBytes = nBytes
+					recSHA = h.sha
+					recBytes = h.bytes
 					recordingSealed = true
 				}
 			}

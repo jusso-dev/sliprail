@@ -79,6 +79,7 @@ func (s *Service) PruneRecordings(ctx context.Context, olderThanDays int, dryRun
 		EligibleSessions: len(candidates),
 	}
 
+	var problems []error
 	for _, c := range candidates {
 		if s.recordingsDir != "" && !recordingPathWithinDir(s.recordingsDir, c.path) {
 			res.SkippedUnsafe++
@@ -132,8 +133,19 @@ func (s *Service) PruneRecordings(ctx context.Context, olderThanDays int, dryRun
 			continue
 		}
 
-		if rmErr := os.Remove(c.path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			return res, fmt.Errorf("remove recording %s: %w", c.path, rmErr)
+		files := []string{c.path}
+		if ext := filepath.Ext(c.path); strings.HasSuffix(strings.TrimSuffix(c.path, ext), sealedSuffix) { // a crash can have left the plain file
+			files = append(files, filepath.Join(filepath.Dir(c.path), c.id+ext))
+		}
+		var stays error
+		for _, file := range files {
+			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				stays = errors.Join(stays, err)
+			}
+		}
+		if stays != nil { // the session keeps its path, so that the next run tries again
+			problems = append(problems, fmt.Errorf("the recording of session %s could not be deleted: %w", c.id, stays))
+			continue
 		}
 		if _, updErr := s.db.ExecContext(ctx, `UPDATE pam_sessions SET recording_path = '', recording_key = '' WHERE id = ?`, c.id); updErr != nil {
 			return res, fmt.Errorf("clear recording_path for session %s: %w", c.id, updErr)
@@ -160,7 +172,7 @@ func (s *Service) PruneRecordings(ctx context.Context, olderThanDays int, dryRun
 		})
 	}
 
-	return res, nil
+	return res, errors.Join(problems...)
 }
 
 // recordingPathWithinDir enforces symlink-aware storage containment before deleting any recording file.

@@ -821,9 +821,13 @@ func runPruneRecordings(args []string) int {
 	pamSvc := pam.NewService(st, auditLog, false, nil)
 	pamSvc.SetRecordingsDir(recDir)
 	res, err := pamSvc.PruneRecordings(context.Background(), *olderThanDays, *dryRun, *force, "cli:prune-recordings")
-	if err != nil {
+	code := 0
+	if err != nil { // it can have deleted others
 		fmt.Fprintf(os.Stderr, "prune recordings failed: %v\n", err)
-		return 1
+		if res.CutoffTimestamp == "" {
+			return 1
+		}
+		code = 1
 	}
 
 	if *asJSON {
@@ -834,10 +838,10 @@ func runPruneRecordings(args []string) int {
 		fmt.Printf("DRY-RUN: %d recording(s) older than %d days eligible (%d bytes reclaimable, skipped_unsafe=%d, cutoff=%s)\n",
 			res.EligibleSessions, res.OlderThanDays, res.BytesReclaimed, res.SkippedUnsafe, res.CutoffTimestamp)
 	} else {
-		fmt.Printf("OK: pruned %d recording(s) older than %d days (%d bytes reclaimed, skipped_unsafe=%d, cutoff=%s)\n",
+		fmt.Printf("Deleted %d recording(s) older than %d days (%d bytes reclaimed, skipped_unsafe=%d, cutoff=%s)\n",
 			res.PrunedSessions, res.OlderThanDays, res.BytesReclaimed, res.SkippedUnsafe, res.CutoffTimestamp)
 	}
-	return 0
+	return code
 }
 
 func runTranscript(args []string) int {

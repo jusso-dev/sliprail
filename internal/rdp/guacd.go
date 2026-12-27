@@ -30,6 +30,7 @@ import (
 	"github.com/jusso-dev/sliprail/internal/auth"
 	"github.com/jusso-dev/sliprail/internal/broker"
 	"github.com/jusso-dev/sliprail/internal/pam"
+	"github.com/jusso-dev/sliprail/internal/recfile"
 	"github.com/jusso-dev/sliprail/internal/sshproxy"
 	"github.com/jusso-dev/sliprail/internal/store"
 	"github.com/jusso-dev/sliprail/internal/vault"
@@ -655,6 +656,10 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 			_, data, rErr := wsConn.Read(sessCtx)
 			if rErr != nil {
 				sessCancel()
+				_ = guacConn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+				guacWriteMu.Lock()
+				_, _ = io.WriteString(guacConn, EncodeGuacInstruction("disconnect")) // or guacd goes on for 15 seconds
+				guacWriteMu.Unlock()
 				_ = guacConn.Close()
 				_ = wsConn.CloseNow()
 				return
@@ -696,10 +701,11 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 	recPath := ""
 	recSHA := ""
 	var recBytes int64
-	if digest, nBytes, hErr := hashGuacRecording(recording); hErr == nil {
+	if err := recfile.WhenFinished(recording, func() (err error) {
+		recSHA, recBytes, err = hashGuacRecording(recording)
+		return err
+	}); err == nil {
 		recPath = recording
-		recSHA = digest
-		recBytes = nBytes
 	} else if s.audit != nil {
 		_, _ = s.audit.Record(context.Background(), audit.Entry{
 			Action:     "session.recording_missing",

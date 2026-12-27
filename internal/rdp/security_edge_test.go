@@ -291,7 +291,7 @@ func TestGuacdRecordingSHA256SealingTier0ClipboardDropAndErrorMapping(t *testing
 
 	// Wait briefly for FinalizeSession to seal the .guac SHA-256 digest.
 	var ses pam.PAMSession
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 400; i++ { // guacd can write on for a while, so Sliprail waits until the file stays the same
 		ses, err = pamSvc.GetSession(ctx, sessionID)
 		if err == nil && ses.Status != pam.SessionActive {
 			break
