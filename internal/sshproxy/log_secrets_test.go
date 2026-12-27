@@ -253,6 +253,22 @@ func TestEnterWhileAJobWrites(t *testing.T) {
 	}
 }
 
+// a job writes right behind a line that is still open, and then someone presses Enter.
+func TestEnterAfterAJobHasWritten(t *testing.T) {
+	for name, output := range map[string]string{"with a line break": "DB_PASSWORD=hunter2\n", "without a line break": "DB_PASSWORD=hunter2", "and goes back": "DB_PASSWORD=hunter2\b\b\b\b"} {
+		for _, shell := range []string{"bash", "zsh", "dash", "tcsh", "linux", "ash"} {
+			t.Run(name+"/"+shell, func(t *testing.T) {
+				t.Parallel()
+				r := anyShell(t, shell, map[string]string{"env": output, "job": "sleep 1.2; cat env"})
+				rowsPlay(r, "echo hi\r", "PROMPT", "sh job &\r", "WAIT 500ms", "true", "WAIT 1500ms", "\r", "WAIT 500ms", "echo end\r", "WAIT 500ms")
+				if log := earlyShell(t, r); log.holds("hunter2") {
+					t.Errorf("LEAK: output is in the log as a command: %s", entries(log))
+				}
+			})
+		}
+	}
+}
+
 // only Enter, at prompts that change by themselves. The log must have nothing for it.
 func TestEnterAtAPromptThatChanges(t *testing.T) {
 	for name, setup := range map[string]string{

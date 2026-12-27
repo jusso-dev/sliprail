@@ -1997,10 +1997,11 @@ func (p *CommandParser) confirm() {
 	p.waiting = append(p.waiting, ExtractedCommand{Command: text + confirmedNote, also: []string{text}, prompt: was.prompt.before, ran: true})
 }
 
-// wasTyped reports whether someone has typed a line lately.
+// wasTyped reports whether someone has typed a line lately. Only keys count, because the screen can already have shown output to the right of
+// the cursor when Enter came.
 func (p *CommandParser) wasTyped(line string) bool {
 	line = squeeze(line)
-	return line == squeeze(p.line.String()) || line == squeeze(p.entered.command) || slices.ContainsFunc(p.early, func(e earlyLine) bool { return line == string(e.letters) })
+	return line == squeeze(p.line.String()) || slices.ContainsFunc(p.early, func(e earlyLine) bool { return line == string(e.letters) })
 }
 
 // startLine forgets the line, so that the next key starts another.
