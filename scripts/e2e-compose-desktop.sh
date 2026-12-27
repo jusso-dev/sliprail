@@ -46,6 +46,15 @@ start_desktops
 say "Open them in the console"
 use_desktops you@example.com.au
 
+say "Compare the address of a proxy on this server with the deployment guide"
+PROJECT=$(docker compose config --format json | jq -r .name)
+GATEWAY=$(bash -c "$(block docs/deployment.md "**With Docker Compose, that address is different.**" 1 | sed "s/inspect sliprail_/inspect ${PROJECT}_/")")
+curl -fsS -c "$WORK/jar" -H "Origin: http://localhost:8080" -H 'Content-Type: application/json' -o /dev/null \
+  -d "$(jq -n --arg p "$ADMIN_PASSWORD" '{email: "you@example.com.au", password: $p}')" "$URL/api/v1/auth/login"
+SEEN=$(curl -fsS -b "$WORK/jar" "$URL/api/v1/audit?limit=200" | jq -r '[.events[] | select(.action | startswith("auth.login")) | .client_ip] | unique | join(" ")')
+echo "the guide says $GATEWAY, and Sliprail sees $SEEN"
+[[ "$SEEN" == "$GATEWAY" ]]
+
 say "Look at what guacd can reach"
 docker compose exec -T guacd sh -c 'id; ls -la /data /data/recordings
   for file in /data/recordings/*.guac; do

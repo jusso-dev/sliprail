@@ -8,9 +8,6 @@ services:
     depends_on:
       recordings-folder:
         condition: service_completed_successfully
-    networks:
-      - sliprail_internal
-      - desktops
 
   # guacd writes the recordings, so its group may add files to their folder. It cannot read or delete the ones that Sliprail has encrypted.
   recordings-folder:
@@ -56,10 +53,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
-    # guacd has no sign-in of its own, so nothing else is on this network, and no port is published.
+    # guacd has no sign-in of its own, so no port is published, and nothing else should be on this network. A second network for
+    # Sliprail would change the address that it sees for a proxy on this server (SLIPRAIL_TRUSTED_PROXY_CIDRS).
     networks:
-      - desktops
-
-networks:
-  desktops:
-    driver: bridge
+      - sliprail_internal
