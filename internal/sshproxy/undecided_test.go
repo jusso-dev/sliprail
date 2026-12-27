@@ -218,9 +218,9 @@ func TestUndecidedCommands(t *testing.T) {
 		"e1 sudo at a prompt of only an arrow": {shell: "bash", files: map[string]string{"ask": "read -s -p 'Password:' x; echo"}, want: []string{"echo one", "echo two"}, full: true,
 			steps: []string{"PS1='> '\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "bash ask\r", "SEE Password:", "hunter2\r", "WAIT 300ms", "AFTER > ", "echo one\r", "WAIT 300ms", "AFTER > ", "echo two\r", "WAIT 500ms"}},
 		"f1 Escape, Enter, a new shell, and Tab": {shell: "bash", files: map[string]string{"rc": "PS1='[sam@web1 ~]$ '\n", "longname": ""}, want: []string{"ls longname"}, full: true,
-			steps: with(newShell, "\x1b\r", "AFTER web1 ~]$ ", "ls long\t", "WAIT 300ms", "\r", "WAIT 500ms", "echo end\r", "WAIT 500ms")},
+			steps: with(newShell, "\x1b\r", "AFTER web1 ~]$ ", "ls long\t", "WAIT 300ms", "\r", "WAIT 200ms", "AFTER web1 ~]$ ", "echo end\r", "WAIT 500ms")},
 		"f2 control: Enter, a new shell, and Tab": {shell: "bash", files: map[string]string{"rc": "PS1='[sam@web1 ~]$ '\n", "longname": ""}, want: []string{"ls longname"}, full: true,
-			steps: with(newShell+"\r", "AFTER web1 ~]$ ", "ls long\t", "WAIT 300ms", "\r", "WAIT 500ms", "echo end\r", "WAIT 500ms")},
+			steps: with(newShell+"\r", "AFTER web1 ~]$ ", "ls long\t", "WAIT 300ms", "\r", "WAIT 200ms", "AFTER web1 ~]$ ", "echo end\r", "WAIT 500ms")},
 	})
 }
 
