@@ -310,7 +310,7 @@ func TestTypedEarlyOrdinaryReal(t *testing.T) {
 		"o07 five commands ahead, dash":       {"dash", []string{"sleep 1\r", "echo a1\r", "echo a2\r", "echo a3\r", "echo a4\r", "echo a5\r", "WAIT 1500ms", "PROMPT", idle}, nil, 2},
 		"o08 five commands ahead, zsh":        {"zsh", []string{"sleep 1\r", "echo a1\r", "echo a2\r", "echo a3\r", "echo a4\r", "echo a5\r", "WAIT 1500ms", "PROMPT", idle}, []string{"echo a1", "echo a2", "echo a3", "echo a4", "echo a5"}, 0},
 		"o09 five commands ahead, bash":       {"bash", []string{"sleep 1\r", "echo a1\r", "echo a2\r", "echo a3\r", "echo a4\r", "echo a5\r", "WAIT 1500ms", "PROMPT", idle}, []string{"echo a1", "echo a2", "echo a3", "echo a4", "echo a5"}, 0},
-		"o10 bc":                              {"bash", []string{"bc -q\r", w, "1+1\r", w, "2+2\r", w, "3+3\r", w, "quit\r", "PROMPT", "echo end\r", "PROMPT", idle}, []string{"echo end"}, 1},
+		"o10 bc":                              {"bash", []string{"bc -q\r", w, "1+1\r", w, "2+2\r", w, "3+3\r", w, "quit\r", "PROMPT", "echo end\r", "PROMPT", idle}, []string{"echo end"}, 2}, // on Linux it has no prompt
 		"o11 a line that ends like the early": {"bash", []string{"PS1='# '\r", w, "echo hi\r", w, "sleep 1; echo '# Ready'; sleep 1\r", "y\r", "WAIT 2500ms", idle}, nil, 1},
 	} {
 		t.Run(name, func(t *testing.T) {

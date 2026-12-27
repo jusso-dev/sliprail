@@ -1008,7 +1008,7 @@ func (p *CommandParser) Finish() []ExtractedCommand {
 		if was.stayed {
 			return append(commands, was.unknown())
 		}
-		commands = append(commands, was.ExtractedCommand) // the shell can have ended with it
+		commands = append(commands, was.entry()) // the shell can have ended with it
 	}
 	return commands
 }
@@ -1307,7 +1307,7 @@ func (p *CommandParser) whetherItRan() []ExtractedCommand {
 		return nil
 	}
 	p.carryOver(was)
-	return []ExtractedCommand{was.ExtractedCommand}
+	return []ExtractedCommand{was.entry()}
 }
 
 // hasRun looks for proof that the shell has run a line. It says that it has stopped reading, or its prompt is there again,
@@ -1315,7 +1315,7 @@ func (p *CommandParser) whetherItRan() []ExtractedCommand {
 func (p *CommandParser) hasRun(was *pendingLine) bool {
 	s := p.screen
 	if was.reads && s.pasteModes != was.modes {
-		return true
+		return !was.edits || s.pastes // while an editor has the line, the shell does not read either
 	}
 	text := s.span(s.lineStart(), s.paneLeft(), s.row, s.cursorCol())
 	since := squeeze(string(p.line.text[min(max(was.length, 0), len(p.line.text)):]))
@@ -1359,7 +1359,7 @@ func (p *CommandParser) settle() []ExtractedCommand {
 	}
 	c := was.unknown()
 	if was.length == len(p.line.text) && was.keys == len(p.line.keys) {
-		c = was.ExtractedCommand // whichever of the two keys it was, one of them runs it
+		c = was.entry() // whichever of the two keys it was, one of them runs it
 	}
 	c.hints = append(slices.Clone(c.hints), p.line.String())
 	p.carryOver(was)
@@ -1374,6 +1374,16 @@ func (p *CommandParser) goesOn(was *pendingLine) bool {
 	}
 	text, before := squeeze(p.shown().text), squeeze(was.text)
 	return p.lineIsShown() || before != "" && len(text) > len(before) && strings.HasPrefix(text, before)
+}
+
+// entry is the entry for a line that has run. If it was opened in an editor, the shell runs what was saved there, whatever that is.
+func (was *pendingLine) entry() ExtractedCommand {
+	c := was.ExtractedCommand
+	if was.edits && !c.Redacted && !c.unread {
+		c.hints, c.also = append(append(slices.Clone(c.hints), c.Command), c.also...), nil
+		c.Command, c.unread = unreadInput, true
+	}
+	return c
 }
 
 // unknown is the entry for a line of which nobody can tell whether it ran.
@@ -1695,7 +1705,7 @@ func (p *CommandParser) isBehindPrompt() bool {
 	}
 	// A program can show "> " too, below a question. A shell shows it directly below the line before, for the rest of a command.
 	below := p.entered.row == p.screen.first+p.screen.lineStart()-1
-	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || below && restOfCommand.MatchString(left)
+	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || below && (restOfCommand.MatchString(left) || restOfStatement(left, p.prompts.last))
 }
 
 // shellReads reports whether a shell says that it reads a line here. Any program with a line editor sends the same marks, such as

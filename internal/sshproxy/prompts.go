@@ -1,6 +1,7 @@
 package sshproxy
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 	"unicode"
@@ -67,6 +68,26 @@ func promptKey(prompt string) string {
 // restOfCommand matches what shells show when a command goes on in the next line: "> ", or in zsh what it waits for, such as "for> ".
 var restOfCommand = regexp.MustCompile(`^((for|foreach|while|until|repeat|if|then|else|elif|elif-then|case|select|function|quote|dquote|bquote|dollar-quote|errorquote|cmdsubst|mathsubst|procsubst|braceparam|pipe|errpipe|cmdand|cmdor|heredoc|heredocd|subsh|cursh|array|math|cond|always) ?)*> *$`)
 
+// These match what database clients show when a statement goes on in the next line.
+var (
+	// psql: "sales=> " and then "sales-> ", or "sales(> " after an open bracket. A "*" says that a transaction is open.
+	psqlPrompt = regexp.MustCompile("^(\\S+?)([-=*'\"$(^!])[*!?]?[>#] $")
+	// mysql: "    -> ", or "    '> " after an open quotation mark.
+	mysqlRest = regexp.MustCompile("^ {4}([-'\"`]|/\\*)> $")
+	// sqlite3: "   ...> ", or "(x1...> " after an open bracket.
+	sqliteRest = regexp.MustCompile("^( {3}|\\(x\\d|\\(\\.\\.|\\)x!|[;'\"`\\[] {2}|/\\* )\\.\\.\\.> $")
+)
+
+// restOfStatement reports whether a prompt is that of a client which waits for the rest of a statement. The last prompt that is known
+// tells whether it is the same client, because a script can ask with "vault-> " too.
+func restOfStatement(prompt, last string) bool {
+	if mysqlRest.MatchString(prompt) || sqliteRest.MatchString(prompt) {
+		return true
+	}
+	was, is := psqlPrompt.FindStringSubmatch(last), psqlPrompt.FindStringSubmatch(prompt)
+	return was != nil && is != nil && was[1] == is[1] && is[2] != "="
+}
+
 // emptiesPrompt matches a command that leaves a shell without a prompt.
 var emptiesPrompt = regexp.MustCompile(`(^|[;&]\s*)(export\s+)?(PS1|PROMPT|prompt)=(''|"")?\s*($|[;&])`)
 
@@ -83,9 +104,12 @@ func (b *promptBook) provesShell(prompt string) bool {
 		return true
 	}
 	if strings.TrimSpace(prompt) == "" { // a shell without a prompt. Where one with a prompt runs, this is something else
-		return !hasName(b.last) || b.emptied
+		return strings.TrimSpace(b.last) == "" || b.emptied
 	}
-	return strings.Trim(strings.TrimSpace(prompt), ">›") != "" && !isClientPrompt(prompt)
+	if strings.HasPrefix(promptKey(prompt), "=") && strings.TrimSpace(b.last) != "" { // only words, as in "What is your API token? "
+		return false
+	}
+	return strings.Trim(strings.TrimSpace(prompt), ">›") != "" && !isClientPrompt(prompt) && !secretQuestion.MatchString(prompt)
 }
 
 // promptShape replaces each name in a prompt, so that it stays the same when the folder or the time changes.
@@ -128,6 +152,9 @@ func (b *promptBook) learn(prompt, line string) {
 		b.used = map[string]int{}
 	}
 	b.used[key]++
+	if hasName(prompt) && !restOfCommand.MatchString(prompt) { // the command is over, so "> " can be the question of a script again
+		maps.DeleteFunc(b.used, func(key string, _ int) bool { return restOfCommand.MatchString(strings.TrimPrefix(key, "=")) })
+	}
 	if b.knows(prompt) && prompt != "... " { // other lines end like that too, such as "Connecting... "
 		b.last = prompt
 	}
@@ -135,7 +162,7 @@ func (b *promptBook) learn(prompt, line string) {
 
 // entered notes where a line was entered.
 func (b *promptBook) entered(at, line string) {
-	if hasName(at) {
+	if strings.TrimSpace(at) != "" {
 		b.emptied = emptiesPrompt.MatchString(line)
 	}
 	b.at, b.line, b.asked = at, line, false

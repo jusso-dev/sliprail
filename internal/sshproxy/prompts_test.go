@@ -101,3 +101,34 @@ func TestAccountPrompt(t *testing.T) {
 		t.Error("text that came before a question for a secret is a prompt now")
 	}
 }
+
+func TestRestOfStatement(t *testing.T) {
+	for _, c := range []struct {
+		prompt, last string
+		want         bool
+	}{
+		{"sales-> ", "sales=> ", true},
+		{"sales(> ", "sales=> ", true},
+		{"sales'> ", "sales-> ", true},
+		{"sales-*> ", "sales=*> ", true},
+		{"my-db-> ", "my-db=> ", true},
+		{"sales-# ", "sales=# ", true},
+		{"    -> ", "mysql> ", true},
+		{"    '> ", "MariaDB [sales]> ", true},
+		{"   ...> ", "sqlite> ", true},
+		{"(x1...> ", "sqlite> ", true},
+		{"'  ...> ", "sqlite> ", true},
+		// A script can ask for something at any of these.
+		{"vault-> ", "sales=> ", false},
+		{"vault-> ", "ready$ ", false},
+		{"sales=> ", "sales=> ", false},
+		{"token> ", "mysql> ", false},
+		{"Paste it here -> ", "ready$ ", false},
+		{"...> ", "ready$ ", false},
+		{"", "sales=> ", false},
+	} {
+		if got := restOfStatement(c.prompt, c.last); got != c.want {
+			t.Errorf("%q after %q: %v", c.prompt, c.last, got)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,8 +85,12 @@ func runUseCases(t *testing.T, cases map[string]useCase) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			for _, keys := range append(slices.Clone(c.setup), c.steps...) {
-				if program, _, _ := strings.Cut(strings.TrimSpace(keys), " "); slices.Contains([]string{"vim", "nano", "less", "top"}, program) {
+				program, _, _ := strings.Cut(strings.TrimSpace(keys), " ")
+				if slices.Contains([]string{"vim", "nano", "less", "top"}, program) {
 					needs(t, program)
+				}
+				if program == "top" && runtime.GOOS == "linux" {
+					t.Skip("top has no screen of its own there. TestTopOnLinux has that case.")
 				}
 				if strings.Contains(keys, "EDITOR='vim") {
 					needs(t, "vim")
@@ -295,4 +300,14 @@ func TestAPromptWithAClockIsDrawnAgain(t *testing.T) {
 	if len(got) != 1 || got[0].Command != "echo hi" {
 		t.Errorf("LOG: %+v", got)
 	}
+}
+
+// On Linux, top writes over the rows of the shell. Its keys are not commands.
+func TestTopOnLinux(t *testing.T) {
+	runUndecided(t, map[string]undecidedCase{
+		"busybox, q": {shell: "ash", want: []string{"top", "echo hi"}, full: true,
+			steps: []string{"echo hi\r", "PROMPT", "top\r", "SEE Load average", "WAIT 700ms", "q", "WAIT 500ms", "PROMPT", "echo hi\r", "PROMPT"}},
+		"busybox, other keys first": {shell: "ash", want: []string{"top", "echo hi"},
+			steps: []string{"echo hi\r", "PROMPT", "top\r", "SEE Load average", "WAIT 700ms", "M", "WAIT 400ms", "P", "WAIT 400ms", "q", "WAIT 500ms", "PROMPT", "echo hi\r", "PROMPT"}},
+	})
 }

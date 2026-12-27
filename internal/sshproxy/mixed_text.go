@@ -40,6 +40,9 @@ func (p *CommandParser) noteSteady(now time.Time) {
 	if now.Sub(p.lastKeys) < limit && (p.replyAt.IsZero() || now.Sub(p.replyAt) < max(answerSpread, 2*p.reaction)) {
 		return
 	}
+	if p.line.asked && !p.gotAnswer() && now.Sub(p.lastKeys) < maxCompletion {
+		return // it has only shown the letters before a key such as Tab
+	}
 	if text, ok := p.screen.typedAfter(p.prompt); ok {
 		m.steady, m.wrote = squeeze(text), true
 	}
@@ -64,15 +67,16 @@ func (p *CommandParser) findMixed() {
 	text, ok := p.screen.typedAfter(p.prompt)
 	now := squeeze(text)
 	added, isLonger := strings.CutPrefix(now, m.steady)
+	typed := squeeze(string(p.line.text[:p.line.cursor]))
 	switch {
 	case ok && now == m.steady:
 		return // for example, a prompt that was drawn again, or a suggestion after the cursor
 	case ok && m.found && now == m.before: // the shell has drawn its line again
 		m.found, m.added = false, nil
 		return
-	case ok && isLonger && strings.Contains(squeeze(string(p.line.keys)), added):
+	case ok && isLonger && strings.HasSuffix(typed, added) && !strings.HasSuffix(m.steady, typed):
 		return // a slow host shows the keys only now
-	case ok && p.line.lists && (strings.HasSuffix(m.steady, "...") || strings.HasSuffix(m.steady, "…")):
+	case ok && p.line.lists && !strings.HasSuffix(typed, "...") && (strings.HasSuffix(m.steady, "...") || strings.HasSuffix(m.steady, "…")):
 		return // zsh can show dots while it looks for names
 	}
 	if !m.found {

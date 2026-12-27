@@ -16,7 +16,33 @@ import (
 	"github.com/jusso-dev/sliprail/internal/pam"
 )
 
-const inTmux = "tmux" // as the first step: run the rest inside tmux
+// As the first step: run the rest inside tmux. The shell there is the bash of this computer, zsh, or bash 5.2 in a container.
+const (
+	inTmux        = "tmux"
+	inTmuxZsh     = "tmux, zsh"
+	inTmuxNewBash = "tmux, bash 5.2"
+)
+
+// tmuxPane returns the script that starts the shell in tmux. If bash is also what tmux starts programs with, it drops the prompt
+// that the tests set, so the script sets it again.
+func (r *realShell) tmuxPane(kind string) string {
+	switch kind {
+	case inTmuxZsh:
+		needs(r.T, "zsh")
+		return "PROMPT='ready$ ' exec zsh -f -i"
+	case inTmuxNewBash:
+		if _, err := os.Stat(colimaSocket()); err != nil || os.Getenv("SLIPRAIL_TEST_CONTAINERS") == "" {
+			r.Skip("needs colima, and SLIPRAIL_TEST_CONTAINERS=1")
+		}
+		docker, err := exec.LookPath("docker")
+		if err != nil {
+			r.Skip("needs docker")
+		}
+		return "exec " + docker + " -H unix://" + colimaSocket() + " run --rm -it --pull never --network none -e LC_ALL=C.UTF-8 -w /root " + linuxBash +
+			" sh -c \"printf 'SAL''ARY\\n' > payroll.csv; PS1='ready\\$ ' exec bash --noprofile --norc -i\""
+	}
+	return "PS1='ready$ ' exec bash --noprofile --norc -i"
+}
 
 func shellWithFiles(t *testing.T, shell string, files map[string]string) *realShell {
 	r := startRealShell(t, shell, map[string][]string{"bash": {"--noprofile", "--norc", "-i"}, "zsh": {"-f", "-i"}}[shell]...)
@@ -31,15 +57,14 @@ func shellWithFiles(t *testing.T, shell string, files map[string]string) *realSh
 // play sends each step, waits a moment after it, and returns the step that was blocked.
 func (r *realShell) play(steps ...string) (blockedAt string) {
 	for _, keys := range steps {
-		if keys == inTmux {
+		if strings.HasPrefix(keys, inTmux) && (len(keys) == len(inTmux) || keys[len(inTmux)] == ',') {
 			bin, err := exec.LookPath("tmux")
 			if err != nil {
 				r.Skip("needs tmux")
 			}
 			socket := fmt.Sprintf("/tmp/slp-tmux-%d", rand.Int())
 			r.Cleanup(func() { _ = exec.Command(bin, "-S", socket, "kill-server").Run(); _ = os.Remove(socket) })
-			// If bash is also what tmux starts programs with, it drops the prompt that the tests set.
-			if err := os.WriteFile(filepath.Join(r.dir, "pane"), []byte("PS1='ready$ ' exec bash --noprofile --norc -i"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(r.dir, "pane"), []byte(r.tmuxPane(keys)), 0o600); err != nil {
 				r.Fatal(err)
 			}
 			r.typeKeys(bin + " -S " + socket + " -f /dev/null new-session 'sh ./pane' ';' set -g mouse on\r")
@@ -157,8 +182,12 @@ func TestRealShellCommandsThatRanAreLogged(t *testing.T) {
 					took = max(took, time.Since(started))
 				}
 			}
-			if _, err := os.Stat(filepath.Join(r.dir, "made")); err != nil {
-				t.Fatalf("it did not run, logged %q", r.logged())
+			for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) { // a busy computer needs a while
+				if _, err := os.Stat(filepath.Join(r.dir, "made")); err == nil {
+					break
+				} else if time.Now().After(deadline) {
+					t.Fatalf("it did not run, logged %q", r.logged())
+				}
 			}
 			if !slices.Contains(r.logged(), "touch made") {
 				t.Errorf("it ran, but the log has %q", r.logged())
