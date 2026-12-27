@@ -358,9 +358,16 @@ func normaliseServerURL(raw string) (string, error) {
 	return s, nil
 }
 
-func cliHTTPClient() *http.Client {
+// checkAllTargets connects to many hosts, and some of them may not answer.
+const checkAllTargets = "/api/v1/targets/health-check"
+
+func cliHTTPClient(path string) *http.Client {
+	timeout := 30 * time.Second
+	if path == checkAllTargets {
+		timeout = 2 * time.Minute
+	}
 	return &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout: timeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -376,7 +383,7 @@ func cliDoRaw(server, cookie, method, path string, maxBytes int64) (int, []byte,
 	if cookie != "" {
 		setCLIAuth(req, cookie)
 	}
-	resp, err := cliHTTPClient().Do(req)
+	resp, err := cliHTTPClient(path).Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -482,7 +489,7 @@ func cliDoJSON(server, cookie, method, path string, reqBody any, respOut any) (i
 		setCLIAuth(req, cookie)
 	}
 
-	resp, err := cliHTTPClient().Do(req)
+	resp, err := cliHTTPClient(path).Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -1381,7 +1388,7 @@ func runCLIHealthCheck(args []string, streams cliIO) int {
 	var out struct {
 		Report sshproxy.FleetHealthReport `json:"report"`
 	}
-	if _, _, err := cliDoJSON(sess.Server, sess.Cookie, http.MethodPost, "/api/v1/targets/health-check", nil, &out); err != nil {
+	if _, _, err := cliDoJSON(sess.Server, sess.Cookie, http.MethodPost, checkAllTargets, nil, &out); err != nil {
 		fmt.Fprintf(streams.Err, "health-check failed: %v\n", err)
 		return 1
 	}
@@ -1403,8 +1410,11 @@ func runCLIHealthCheck(args []string, streams cliIO) int {
 			fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%dms\t%s\n", r.TargetName, r.Hostname, r.Port, st, r.LatencyMS, r.Summary)
 		}
 		_ = tw.Flush()
-		fmt.Fprintf(streams.Out, "\n%d of %d targets answer, %d do not, %d have another host key, %d are paused\n",
+		fmt.Fprintf(streams.Out, "\n%d of %d targets are ready, %d have a problem, %d of them another host key. %d are paused\n",
 			rep.Passed, rep.Checked, rep.Failed, rep.HostKeyDrift, rep.SkippedDisabled)
+		if rep.NotChecked > 0 {
+			fmt.Fprintf(streams.Err, "warning: %d more were not checked, because one run has a limit\n", rep.NotChecked)
+		}
 	}
 	if rep.Failed > 0 || rep.HostKeyDrift > 0 {
 		return 1

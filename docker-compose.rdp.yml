@@ -5,6 +5,8 @@ services:
   sliprail:
     environment:
       SLIPRAIL_GUACD_ADDR: "guacd:4822"
+    volumes: # the same authorities as guacd, so that "Test the connection" gives the right answer
+      - "${SLIPRAIL_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}:/etc/ssl/certs/ca-certificates.crt:ro"
     depends_on:
       recordings-folder:
         condition: service_completed_successfully

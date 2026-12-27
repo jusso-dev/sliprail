@@ -116,6 +116,7 @@ export function TargetsView({ user, targets, credentials, sessions, ticketPatter
     failed: number;
     host_key_drift: number;
     skipped_disabled: number;
+    not_checked: number;
     results: {
       target_id: string;
       target_name: string;
@@ -402,7 +403,7 @@ export function TargetsView({ user, targets, credentials, sessions, ticketPatter
       setFleetReport(res.report);
     } catch (err) {
       setTestResult({
-        target_name: 'Check SSH targets',
+        target_name: 'Check SSH and RDP targets',
         ok: false,
         latency_ms: 0,
         summary: 'Fleet health sweep failed',
@@ -528,7 +529,7 @@ export function TargetsView({ user, targets, credentials, sessions, ticketPatter
             entries={[
               ...(user.role === 'admin'
                 ? [
-                    { label: fleetBusy ? 'Checking...' : 'Check SSH targets', note: 'Tries to sign in to each one', disabled: fleetBusy, onSelect: () => void handleFleetHealthCheck() },
+                    { label: fleetBusy ? 'Checking...' : 'Check SSH and RDP targets', note: 'Signs in over SSH, and looks at the certificates of desktops', disabled: fleetBusy, onSelect: () => void handleFleetHealthCheck() },
                     {
                       label: 'Import from JSON',
                       onSelect: () => {
@@ -573,10 +574,11 @@ export function TargetsView({ user, targets, credentials, sessions, ticketPatter
       {fleetReport && (
         <Notice tone={fleetReport.failed === 0 ? 'good' : 'bad'} onDismiss={() => setFleetReport(null)}>
           {fleetReport.checked === 0
-            ? 'There are no active SSH targets to check.'
+            ? 'There are no active SSH or RDP targets to check.'
             : fleetReport.failed === 0
-              ? `Sliprail can sign in to ${fleetReport.checked === 1 ? 'the SSH target' : `all ${fleetReport.checked} SSH targets`}.`
-              : `Sliprail cannot sign in to ${fleetReport.failed} of ${fleetReport.checked} SSH targets.`}
+              ? `${fleetReport.checked === 1 ? 'The only target is' : `All ${fleetReport.checked} targets are`} ready.`
+              : `${fleetReport.failed} of ${fleetReport.checked} targets ${fleetReport.failed === 1 ? 'has' : 'have'} a problem.`}
+          {fleetReport.not_checked > 0 && ` Another ${fleetReport.not_checked} were not checked, because one run has a limit.`}
           {fleetReport.failed > 0 && (
             <ul className="mt-1.5 space-y-1 text-xs">
               {fleetReport.results

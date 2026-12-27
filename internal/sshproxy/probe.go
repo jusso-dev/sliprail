@@ -166,7 +166,7 @@ func (g *Gateway) handleProbeTargetHostKey(w http.ResponseWriter, r *http.Reques
 	api.WriteJSON(w, http.StatusOK, map[string]any{"probe": res})
 }
 
-// FleetHealthReport aggregates zero-exposure SSH connectivity, host-key pinning, and credential probes across targets.
+// FleetHealthReport has the results of the connection test for every SSH and RDP target.
 type FleetHealthReport struct {
 	CheckedAt       string                 `json:"checked_at"`
 	Checked         int                    `json:"checked"`
@@ -174,6 +174,7 @@ type FleetHealthReport struct {
 	Failed          int                    `json:"failed"`
 	HostKeyDrift    int                    `json:"host_key_drift"`
 	SkippedDisabled int                    `json:"skipped_disabled"`
+	NotChecked      int                    `json:"not_checked"` // more than one run can do in time
 	Results         []ConnectionTestResult `json:"results"`
 }
 
@@ -209,11 +210,11 @@ func (g *Gateway) handleFleetHealthCheck(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	const maxFleetTargets = 50
+	const maxFleetTargets, atOnce = 300, 25 // so that it ends within the two minutes that a reverse proxy waits
 	var toCheck []pam.Target
-	skippedDisabled := 0
+	skippedDisabled, notChecked := 0, 0
 	for _, t := range targets {
-		if t.Protocol != pam.ProtocolSSH {
+		if t.Protocol != pam.ProtocolSSH && t.Protocol != pam.ProtocolRDP {
 			continue
 		}
 		if !t.Enabled {
@@ -221,13 +222,14 @@ func (g *Gateway) handleFleetHealthCheck(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 		if len(toCheck) >= maxFleetTargets {
-			break
+			notChecked++
+			continue
 		}
 		toCheck = append(toCheck, t)
 	}
 
 	results := make([]ConnectionTestResult, len(toCheck))
-	sem := make(chan struct{}, 5)
+	sem := make(chan struct{}, atOnce)
 	var wg sync.WaitGroup
 	aborted := false
 	for i, target := range toCheck {
@@ -255,6 +257,7 @@ func (g *Gateway) handleFleetHealthCheck(w http.ResponseWriter, r *http.Request)
 		CheckedAt:       time.Now().UTC().Format(time.RFC3339),
 		Checked:         len(results),
 		SkippedDisabled: skippedDisabled,
+		NotChecked:      notChecked,
 		Results:         results,
 	}
 	var failedNames []string
@@ -291,8 +294,8 @@ func (g *Gateway) handleFleetHealthCheck(w http.ResponseWriter, r *http.Request)
 			ActorRole:  string(user.Role),
 			ClientIP:   clientIP,
 			Reason: fmt.Sprintf(
-				"Fleet SSH health sweep: %d/%d healthy (%d failed, %d host-key drift, %d skipped maintenance)",
-				report.Passed, report.Checked, report.Failed, report.HostKeyDrift, report.SkippedDisabled,
+				"Checked %d SSH and RDP targets: %d are ready, %d have a problem, %d have another host key, %d are paused, %d were not checked",
+				report.Checked, report.Passed, report.Failed, report.HostKeyDrift, report.SkippedDisabled, report.NotChecked,
 			),
 			Details: map[string]any{
 				"checked":          report.Checked,
@@ -300,6 +303,7 @@ func (g *Gateway) handleFleetHealthCheck(w http.ResponseWriter, r *http.Request)
 				"failed":           report.Failed,
 				"host_key_drift":   report.HostKeyDrift,
 				"skipped_disabled": report.SkippedDisabled,
+				"not_checked":      report.NotChecked,
 				"failed_targets":   failedNames,
 			},
 		})

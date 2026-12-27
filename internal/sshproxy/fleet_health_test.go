@@ -3,6 +3,7 @@ package sshproxy_test
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -174,5 +175,19 @@ func TestFleetSSHHealthCheckDetectsHostKeyDriftUnreachableAndSkipsMaintenance(t 
 	evs, err := auditLog.Query(ctx, audit.QueryFilter{Action: "targets.health_checked", Severity: "high"}, false)
 	if err != nil || len(evs) != 1 {
 		t.Fatalf("expected 1 high-severity targets.health_checked audit event, got len=%d err=%v", len(evs), err)
+	}
+
+	// 3. Desktops are checked too, and what does not fit in one run is counted, not left out without a word.
+	var rdpCred struct {
+		Credential broker.CredentialMetadata `json:"credential"`
+	}
+	httpJSON(t, http.MethodPost, srv.URL+"/api/v1/credentials", adminCk, map[string]any{"name": "desk", "provider": "local", "kind": "rdp_password", "username": "ops", "password": "x-1"}, http.StatusCreated, &rdpCred)
+	for i := range 300 {
+		httpJSON(t, http.MethodPost, srv.URL+"/api/v1/targets", adminCk, map[string]any{"name": fmt.Sprintf("desk-%03d", i), "protocol": "rdp", "hostname": "127.0.0.1", "port": closedPort,
+			"credential_id": rdpCred.Credential.ID}, http.StatusCreated, nil)
+	}
+	httpJSON(t, http.MethodPost, srv.URL+"/api/v1/targets/health-check", adminCk, nil, http.StatusOK, &fleetOut)
+	if rep := fleetOut.Report; rep.Checked != 300 || rep.NotChecked != 3 || rep.Failed < 298 {
+		t.Fatalf("checked %d, failed %d, not checked %d", rep.Checked, rep.Failed, rep.NotChecked)
 	}
 }

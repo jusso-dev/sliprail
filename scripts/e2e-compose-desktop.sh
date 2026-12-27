@@ -30,7 +30,7 @@ FILES=COMPOSE_FILE=docker-compose.yml:docker-compose.rdp.yml
 grep -qx "$FILES" docs/rdp-gateway.md # as the guide says
 sed -E '/^COMPOSE_PROFILES=/d; s/^(SLIPRAIL_DEMO_MODE=).*/\1false/' .env.example >.env
 # Only this test needs the third file, because the desktops have no real name.
-printf 'services:\n  guacd:\n    extra_hosts: ["%s:host-gateway"]\n' "$HOST" >"$WORK/names.yml"
+for service in sliprail guacd; do printf '  %s:\n    extra_hosts: ["%s:host-gateway"]\n' "$service" "$HOST"; done | sed '1i services:' >"$WORK/names.yml"
 printf '%s\n' "$FILES:$WORK/names.yml" "SLIPRAIL_VAULT_KEY=$(openssl rand -base64 32)" "SLIPRAIL_AUDIT_HMAC_KEY=$(openssl rand -base64 32)" >>.env
 
 say "Start Sliprail and guacd"
@@ -39,7 +39,7 @@ ready
 SLIPRAIL_RECOVERY_PASSWORD=$ADMIN_PASSWORD docker compose exec -T -e SLIPRAIL_RECOVERY_PASSWORD sliprail sliprail recover-admin --email you@example.com.au
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Throwaway CA" -keyout "$TLS/ca.key" -out "$TLS/ca.crt" 2>/dev/null
 cp "$TLS/ca.crt" your-ca.crt
-GUIDE_CHANGES="s/sudo docker restart/docker compose restart/" guide docs/rdp-gateway.md "### 4. Give the Windows host" 1
+GUIDE_CHANGES="s/sudo docker restart guacd/docker compose restart guacd sliprail/" guide docs/rdp-gateway.md "### 4. Give the Windows host" 1
 rm your-ca.crt
 
 start_desktops

@@ -155,7 +155,7 @@ Run these from a scheduler, and raise an alert if one exits with an error.
 
 Commands that start with `sliprail cli` can use an [API token](cli.md#sign-in). `checkpoint` needs the `audit:read` scope, and `posture` needs `compliance:read`.
 
-An administrator should also run `sliprail cli health-check` now and then. It connects to every SSH target and reports any that do not answer, or whose host key has changed.
+An administrator should also run `sliprail cli health-check` now and then. It connects to every SSH and RDP target. It reports the ones that do not answer, whose host key has changed, or whose desktop certificate is wrong or ends within two weeks.
 
 **Checkpoints** matter if someone gains full control of the server, because they could replace the whole audit log. Keep checkpoints where that person could not change them, such as S3 Object Lock or Azure immutable blob storage. Compare one with the log at any time:
 

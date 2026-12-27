@@ -231,6 +231,7 @@ export const api = {
         failed: number;
         host_key_drift: number;
         skipped_disabled: number;
+        not_checked: number;
         results: {
           target_id: string;
           target_name: string;

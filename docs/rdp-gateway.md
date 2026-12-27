@@ -80,9 +80,22 @@ sudo systemctl restart sliprail
 
 ### 4. Give the Windows host a certificate that guacd trusts
 
-Sliprail tells guacd to check the host's certificate and to use Network Level Authentication. Windows creates its own remote desktop certificate by default, and guacd refuses it. Issue one from your certificate authority instead, for the name that you enter as the target's host.
+Sliprail tells guacd to check the host's certificate and to use Network Level Authentication. Windows creates its own remote desktop certificate by default, and guacd refuses it. Issue one from your certificate authority instead, for server authentication and for the name that you enter as the target's host.
 
-Then add that authority to the trusted certificates of the Sliprail server. On Debian and Ubuntu:
+**With Active Directory Certificate Services**, one group policy does this for all hosts: **Server authentication certificate template**, under **Computer Configuration** > **Administrative Templates** > **Windows Components** > **Remote Desktop Services** > **Remote Desktop Session Host** > **Security**. Give the template the same name and display name, or the hosts [renew their certificates twice a day](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/remote-desktop-server-certificates-renewed).
+
+**For a single host**, import the certificate with its private key into the **Personal** store of the computer (`certlm.msc`). Then tell Remote Desktop to use it, in PowerShell as an administrator:
+
+```powershell
+Get-ChildItem Cert:\LocalMachine\My | Format-List Subject, DnsNameList, NotAfter, Thumbprint
+
+Get-WmiObject -class "Win32_TSGeneralSetting" -Namespace root\cimv2\terminalservices |
+  Set-WmiInstance -Arguments @{SSLCertificateSHA1Hash="<thumbprint>"}
+```
+
+The second command is from [Microsoft's guide](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/remote-desktop-listener-certificate-configurations), which also has the way for older versions of Windows.
+
+Then add your authority to the trusted certificates of the Sliprail server. On Debian and Ubuntu:
 
 ```sh
 sudo cp your-ca.crt /usr/local/share/ca-certificates/
@@ -90,7 +103,7 @@ sudo update-ca-certificates
 sudo docker restart guacd
 ```
 
-With Docker Compose, the last command is `docker compose restart guacd`.
+With Docker Compose, the last command is `docker compose restart guacd sliprail`. That ends open sessions.
 
 Red Hat Enterprise Linux and Fedora keep the authorities elsewhere. Copy yours to `/etc/pki/ca-trust/source/anchors/`, and run `sudo update-ca-trust`. Then start guacd again with this in place of the last `-v` line of step 2:
 
@@ -104,8 +117,9 @@ With Docker Compose, add `SLIPRAIL_CA_BUNDLE=/etc/pki/ca-trust/extracted/pem/tls
 
 1. Under **Credentials**, add an **RDP password**, with the Active Directory domain if there is one. Enter the host under **Use only for these hosts**.
 2. Under **Targets**, add the host with the protocol **RDP** and choose that credential.
-3. Request access, have it approved, and select **Open desktop**.
-4. Close the session, then find it under **Sessions** and select **Play recording**.
+3. Open the menu of the target and select **Test the connection**. This checks that guacd runs, that the host offers Network Level Authentication, and that this server trusts its certificate for that name. If not, it says what to do. It does not test the password, because a sign-in could end the session of someone who uses the same account.
+4. Request access, have it approved, and select **Open desktop**.
+5. Close the session, then find it under **Sessions** and select **Play recording**.
 
 Sliprail is tested with guacd 1.6.0 and the desktop server of FreeRDP, not with Windows itself. So do step 4 with your own hosts before you rely on it.
 
@@ -125,7 +139,7 @@ guacenc -s 1280x800 sliprail-session-<id>.guac
 | "Sliprail could not reach guacd" | guacd is running, and `SLIPRAIL_GUACD_ADDR` is right |
 | "guacd refused the connection" | guacd has RDP support. With a package, that can be a second one, such as `libguac-client-rdp0`. |
 | "This session could not be recorded, so it was not started" | The shared folder in step 1, and that guacd has it at the same path |
-| "The certificate of the server is not trusted" | Step 4, and that the target's host is a name in the certificate |
+| "The certificate of the server is not trusted" | **Test the connection** in the menu of the target says why. Then step 4. |
 | "The server did not accept the username or the password" | The credential, and its Active Directory domain |
 | "The server did not accept the connection", "did not answer" or "was not found" | The target's host and port, and that guacd can reach them. A firewall can let Sliprail through but not guacd. |
 | The desktop no longer moves | The host may have stopped. guacd 1.6.0 does not always notice. End the session, then open the desktop again. |

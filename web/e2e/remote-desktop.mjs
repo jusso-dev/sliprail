@@ -60,6 +60,9 @@ async function openDesktop(name, { host = RDP_HOST, port = RDP_PORT, secret = RD
   return target;
 }
 
+/** What "Test the connection" says about a target. */
+const checkOf = async (target) => (await post(admin, `targets/${target.id}/test-connection`, {})).result;
+
 const sessionOf = async (target) => (await get(admin, 'sessions?limit=50')).sessions.find((s) => s.target_name === target.name);
 
 /** The colour near the bottom right corner of each canvas on the page. The desktop can be in any of them. */
@@ -97,6 +100,8 @@ after(() => browser?.close());
 
 test('a real desktop opens, takes the keyboard, and can be played back', async () => {
   const target = await openDesktop('desktop-1');
+  const check = await checkOf(target);
+  assert.ok(check.ok && check.summary.startsWith('The host is ready: Network Level Authentication is on'), JSON.stringify(check));
   await waitForDesktop(operator, 'desktop-1');
   const desktop = operator.getByLabel(/^Remote desktop of/);
   await desktop.click({ position: { x: 200, y: 150 } }); // on the terminal window
@@ -151,7 +156,21 @@ for (const [name, options, says] of [
     }, 5);
     assert.equal(session.status, 'failed');
     assert.ok(session.termination_reason.startsWith(says), session.termination_reason);
+    const check = await checkOf(target);
+    console.log(`the check of the wrong ${name}: ${check.ok}, ${check.summary}`);
+    assert.equal(check.ok, name === 'password'); // the check does not send it
+    if (name === 'certificate') assert.match(check.summary, /a certificate that it made itself/);
   });
 }
+
+test('an administrator can test a desktop in the console', async () => {
+  await admin.goto(`${url}/?tab=targets`);
+  for (const [name, says] of [['desktop-1', 'The host is ready'], ['wrong-certificate', 'a certificate that it made itself']]) {
+    await admin.getByRole('row', { name: new RegExp(name) }).getByRole('button', { name: `More for ${name}` }).click();
+    await admin.getByRole('menuitem', { name: 'Test the connection' }).click();
+    await admin.getByText(says).first().waitFor();
+    await admin.screenshot({ path: path.join(shots, `real-desktop-check-${name}.png`) });
+  }
+});
 
 test('no page raised an error', () => assert.deepEqual(pageErrors, []));

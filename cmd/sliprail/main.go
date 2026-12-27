@@ -240,6 +240,7 @@ func runServe(args []string) int {
 	rdpGateway := rdp.NewService(cfg, auditLog, credBroker, pamSvc, registry, nil)
 	k8sProxy := k8sproxy.NewService(cfg, auditLog, credBroker, pamSvc, registry)
 	sshGateway.AddConnectionTest(pam.ProtocolKubernetes, k8sProxy.TestConnection)
+	sshGateway.AddConnectionTest(pam.ProtocolRDP, rdpGateway.TestConnection)
 	compSvc := compliance.NewService(st, cfg, auditLog, credBroker, pamSvc)
 	if compSvc.References, err = compliance.LoadReferences(cfg.ComplianceReferences); err != nil {
 		log.Printf("SLIPRAIL_COMPLIANCE_REFERENCES: %v", err)

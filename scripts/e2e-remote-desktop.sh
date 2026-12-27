@@ -32,6 +32,7 @@ rm your-ca.crt
 sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor | grep -A1 'recordings.storage'
 if ss -ltn | grep ':4822' | grep -v '127\.0\.0\.1:4822'; then echo "others can reach guacd" >&2; exit 1; fi
 
+echo "127.0.0.1 $HOST" | sudo tee -a /etc/hosts >/dev/null # Sliprail tests the connection itself
 start_desktops
 
 say "Open them in the console"
