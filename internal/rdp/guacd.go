@@ -595,6 +595,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 	var (
 		wg              sync.WaitGroup
 		clipBlockedOnce sync.Once
+		personLeft      atomic.Bool // the browser has said goodbye, so whatever guacd does next is no fault
 	)
 	recordClipboardBlocked := func(direction, opcode string) {
 		clipBlockedOnce.Do(func() {
@@ -630,7 +631,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 		for {
 			instr, rErr := ReadGuacInstruction(guacReader)
 			if rErr != nil {
-				if sessCtx.Err() == nil { // guacd says "disconnect" first if all is well. This does nothing if the session is already ending.
+				if sessCtx.Err() == nil && !personLeft.Load() { // guacd says "disconnect" first if all is well. This does nothing if the session is already ending.
 					termMu.Lock()
 					guacdError = []string{rErr.Error()}
 					termMu.Unlock()
@@ -640,7 +641,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = wsConn.CloseNow()
 				return
 			}
-			if len(instr) > 0 && instr[0] == "disconnect" { // it would wait for the browser before it closes the connection
+			if len(instr) > 0 && instr[0] == "disconnect" && !personLeft.Load() { // it would wait for the browser before it closes the connection
 				terminate(pam.SessionEnded, "system:guacd", "The desktop was closed on the server")
 				return
 			}
@@ -696,6 +697,9 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if hasGuacUserActivity(outBytes) {
 				lastActivity.Store(time.Now().UnixNano())
+			}
+			if saysGoodbye(outBytes) {
+				personLeft.Store(true)
 			}
 			guacWriteMu.Lock()
 			_, wErr := guacConn.Write(outBytes)
@@ -810,6 +814,20 @@ func isTier0BlockedGuacOpcode(op string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// saysGoodbye reports whether the browser ends the connection with this message.
+func saysGoodbye(data []byte) bool {
+	r := bufio.NewReader(bytes.NewReader(data))
+	for {
+		instr, err := ReadGuacInstruction(r)
+		if err != nil || len(instr) == 0 {
+			return false
+		}
+		if instr[0] == "disconnect" {
+			return true
+		}
 	}
 }
 
