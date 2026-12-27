@@ -85,7 +85,7 @@ If Sliprail's own certificate comes from a private CA, operators also need `kube
 
 - Keep the token only in Sliprail, or in Azure Key Vault.
 - If the cluster allows it, accept connections to the API server only from Sliprail and from your administrators.
-- With a small team, list the people. Then the token can act for nobody else. Add each new operator here, and everyone who tests the connection:
+- With a small team, list the people. Put this in place of the first rule, the one for `users`, and keep the rule for `groups`. Then the token can act for nobody else. Add each new operator here, and everyone who tests the connection:
 
 ```yaml
 rules:
