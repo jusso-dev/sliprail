@@ -30,10 +30,13 @@ sudo install -m 0644 "$TLS/crt" /etc/ssl/certs/sliprail.fullchain.pem
 sudo install -m 0600 "$TLS/key" /etc/ssl/private/sliprail.privkey.pem
 sudo apt-get update -qq
 sudo apt-get install -y -qq nginx openssh-server jq >/dev/null
+# The machines of GitHub come with nginx. Updating it can leave one that systemd does not know about, and that keeps the ports.
+sudo systemctl stop nginx
+sudo pkill -x nginx || true
+for _ in $(seq 40); do if ! pgrep -x nginx >/dev/null; then break; fi; sleep 0.25; done
 sudo install -m 0644 deploy/nginx/sliprail.conf /etc/nginx/conf.d/sliprail.conf
 sudo nginx -t
-for _ in $(seq 20); do if systemctl is-active --quiet nginx; then break; fi; sleep 0.5; done
-sudo systemctl reload-or-restart nginx || { sudo journalctl -u nginx --no-pager -n 30; exit 1; }
+sudo systemctl start nginx || { sudo journalctl -u nginx --no-pager -n 30; sudo ss -ltnp; exit 1; }
 
 say "Start the server"
 guide docs/deployment.md "### With systemd" 2 | tail -25
