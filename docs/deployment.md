@@ -13,6 +13,10 @@ You need:
 - Docker Compose 2.24 or later, or Go 1.27, Node.js 22, and pnpm to build the program
 - Permission to register an application in Microsoft Entra ID, if people will sign in with it
 
+**How big the server should be.** Two processor cores and 2 GB of memory are enough to run Sliprail with its default limit of 50 sessions at once. In a test, 60 people signed in together with passwords, and then 50 SSH sessions were open at once, ten of them with a lot of output. That took less than 600 MB of memory on one core, but some people waited 13 seconds to sign in. Building the program on the server needs more than running it. The test did not include guacd for remote desktops, so watch its memory if many people use them.
+
+**How much disk space.** The recording of an SSH session is about one and a half times the size of the text that was on the screen, and 64 MB at most. Remote desktop recordings are much larger. [Run Sliprail](operations.md) says how to delete old recordings.
+
 Open port 443 to the people who will use Sliprail. Open port 22222 as well if they will use their own SSH client. The Sliprail server needs to reach each target.
 
 ## 1. Create two keys
