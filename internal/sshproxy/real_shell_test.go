@@ -786,6 +786,24 @@ func needs(t *testing.T, programs ...string) {
 	}
 }
 
+var programStep = regexp.MustCompile(`\$BIN/[\w.-]+`)
+
+// findPrograms replaces $BIN/<name> in the steps with where that program is on this computer, and skips the test if it is not here.
+// The shells of the tests have only the paths of the system.
+func findPrograms(t *testing.T, steps []string) []string {
+	t.Helper()
+	steps = slices.Clone(steps)
+	for i, step := range steps {
+		steps[i] = programStep.ReplaceAllStringFunc(step, func(name string) string {
+			name = strings.TrimPrefix(name, "$BIN/")
+			needs(t, name)
+			path, _ := exec.LookPath(name)
+			return path
+		})
+	}
+	return steps
+}
+
 // waiting returns how many lines are not in the log yet, because it is not clear what they were for.
 func (g *CommandGuard) waiting() int {
 	g.mu.Lock()

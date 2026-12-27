@@ -14,7 +14,7 @@ func TestSecretsAtOtherQuestions(t *testing.T) {
 	}
 	runUndecided(t, map[string]undecidedCase{
 		"a1 rclone config, the real one": {shell: "bash", never: "hunter2",
-			steps: and("export RCLONE_CONFIG=./r.conf\r", "PROMPT", "/opt/homebrew/bin/rclone config\r", "SEE n/s/q>", "n\r", "SEE name>", "backup\r", "SEE Storage>", "s3\r",
+			steps: and("export RCLONE_CONFIG=./r.conf\r", "PROMPT", "$BIN/rclone config\r", "SEE n/s/q>", "n\r", "SEE name>", "backup\r", "SEE Storage>", "s3\r",
 				"SEE provider>", "AWS\r", "SEE env_auth>", "1\r", "SEE \naccess_key_id>", "AKIAEXAMPLE\r", "SEE secret_access_key>", "WAIT 300ms", "hunter2secret\r", "SEE region>", "\x03")},
 		"a2 PIN>":                         visible("PIN> "),
 		"a3 API key >":                    visible("API key > "),

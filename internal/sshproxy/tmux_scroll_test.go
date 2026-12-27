@@ -15,7 +15,7 @@ func TestPasteWhereTheWindowScrolls(t *testing.T) {
 		t.Run(fmt.Sprintf("log, after %d rows", rows), func(t *testing.T) {
 			t.Parallel()
 			r := shellWithFiles(t, "bash", nil)
-			r.play(inTmux)
+			r.play(inTmuxOldBash)
 			rowsPlay(r, fmt.Sprintf("seq %d\r", rows), "WAIT 400ms", "PROMPT", pasteOn+"touch m1\rtouch m2\rtouch m3\rtouch m4\r"+pasteOff, "WAIT 900ms", "PROMPT", "echo end\r", "PROMPT")
 			log := earlyShell(t, r)
 			for _, name := range []string{"m1", "m2", "m3", "m4"} {
@@ -31,13 +31,15 @@ func TestPasteWhereTheWindowScrolls(t *testing.T) {
 		t.Run(fmt.Sprintf("rule, after %d rows", rows), func(t *testing.T) {
 			t.Parallel()
 			r := shellWithFiles(t, "bash", map[string]string{"payroll.csv": "SAL" + "ARY\n"})
-			r.play(inTmux)
+			r.play(inTmuxOldBash)
 			blocked := rowsPlay(r, fmt.Sprintf("seq %d\r", rows), "WAIT 400ms", "PROMPT", pasteOn+"true\rtrue\rcat payroll.csv\rtrue\r"+pasteOff, "WAIT 900ms")
 			r.mu.Lock()
 			ran := strings.Contains(r.output.String(), "SALARY")
 			r.mu.Unlock()
 			if log := earlyShell(t, r); ran {
 				t.Errorf("PASSED: the command ran, blocked %v, with %d alerts", blocked, log.alerts())
+			} else if !blocked {
+				t.Error("INVALID: nothing was pasted")
 			}
 		})
 	}

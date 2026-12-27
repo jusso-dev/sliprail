@@ -35,6 +35,7 @@ func runUndecided(t *testing.T, cases map[string]undecidedCase) {
 					needs(t, program)
 				}
 			}
+			steps := findPrograms(t, c.steps)
 			t.Parallel()
 			var r *realShell
 			switch c.shell {
@@ -45,7 +46,7 @@ func runUndecided(t *testing.T, cases map[string]undecidedCase) {
 			default:
 				r = shellWithFiles(t, c.shell, c.files)
 			}
-			for _, step := range c.steps {
+			for _, step := range steps {
 				if text, ok := strings.CutPrefix(step, "HOLD "); ok {
 					d, err := time.ParseDuration(text)
 					if err != nil {
@@ -58,7 +59,7 @@ func runUndecided(t *testing.T, cases map[string]undecidedCase) {
 					r.waitForCursorAfter(text)
 				} else if step == "PROMPT" {
 					r.waitForPrompt()
-				} else if pane, ok := map[string]string{"TMUX": inTmux, "TMUX zsh": inTmuxZsh, "TMUX bash 5.2": inTmuxNewBash}[step]; ok {
+				} else if pane, ok := map[string]string{"TMUX": inTmux, "TMUX old bash": inTmuxOldBash, "TMUX zsh": inTmuxZsh, "TMUX bash 5.2": inTmuxNewBash}[step]; ok {
 					r.play(pane)
 				} else if text, ok := strings.CutPrefix(step, "SEE "); ok {
 					r.waitFor(text, 1)
@@ -120,7 +121,7 @@ func TestSecretsAfterSimilarQuestions(t *testing.T) {
 	runUndecided(t, map[string]undecidedCase{
 		// Hidden answers are kept now. The log gets one when its question becomes a "prompt".
 		"a1 terraform, the real one": {shell: "bash", files: map[string]string{"main.tf": terraformVariables}, never: "hunter2",
-			steps: with("export CHECKPOINT_DISABLE=1\r", "PROMPT", "/opt/homebrew/bin/terraform plan\r", "SEE var.db_password", "WAIT 400ms", "hunter2\r", "SEE var.environment", "WAIT 400ms", "prod\r", "SEE var.region", "WAIT 400ms", "sydney\r", "WAIT 1500ms", "PROMPT", "echo end\r", "PROMPT")},
+			steps: with("export CHECKPOINT_DISABLE=1\r", "PROMPT", "$BIN/terraform plan\r", "SEE var.db_password", "WAIT 400ms", "hunter2\r", "SEE var.environment", "WAIT 400ms", "prod\r", "SEE var.region", "WAIT 400ms", "sydney\r", "WAIT 1500ms", "PROMPT", "echo end\r", "PROMPT")},
 		"a2 one hidden question, two visible, same words": {shell: "bash", files: map[string]string{"ask": "read -s -p '  Enter a value: ' x; echo; read -p '  Enter a value: ' y; read -p '  Enter a value: ' z; echo got ${#x}"}, never: "hunter2",
 			steps: with("bash ask\r", "SEE value:", "hunter2\r", "WAIT 300ms", "prod\r", "WAIT 300ms", "sydney\r", "SEE got 7", "PROMPT", "echo end\r", "PROMPT")},
 		"a3 a hidden and a visible question, run twice": {shell: "bash", files: map[string]string{"ask": "read -s -p '  Enter a value: ' x; echo; read -p '  Enter a value: ' y; echo got ${#x}"}, never: "hunter2",
@@ -129,9 +130,9 @@ func TestSecretsAfterSimilarQuestions(t *testing.T) {
 		"b1 arrow below the question, Enter after it": {shell: "bash", files: map[string]string{"ask": "sleep 1.5; " + above}, never: "hunter2",
 			steps: with("bash ask\r", "WAIT 300ms", "hunter2", "SEE token:", "WAIT 500ms", "\r", "SEE got 7", "PROMPT", "echo end\r", "PROMPT")},
 		"b2 the same in python": {shell: "bash", files: map[string]string{"ask": "import readline, time\ntime.sleep(1.5)\nprint('Paste the API token:')\nprint('got', len(input('> ')))"}, never: "hunter2",
-			steps: with("/opt/homebrew/bin/python3 ask\r", "WAIT 300ms", "hunter2", "SEE token:", "WAIT 500ms", "\r", "SEE got", "PROMPT", "echo end\r", "PROMPT")},
+			steps: with("$BIN/python3 ask\r", "WAIT 300ms", "hunter2", "SEE token:", "WAIT 500ms", "\r", "SEE got", "PROMPT", "echo end\r", "PROMPT")},
 		"b3 python with nothing to the left": {shell: "bash", files: map[string]string{"ask": "import readline, time\ntime.sleep(1.5)\nprint('Paste the API token:')\nprint('got', len(input()))"}, never: "hunter2",
-			steps: with("/opt/homebrew/bin/python3 ask\r", "WAIT 300ms", "hunter2", "SEE token:", "WAIT 500ms", "\r", "SEE got", "PROMPT", "echo end\r", "PROMPT")},
+			steps: with("$BIN/python3 ask\r", "WAIT 300ms", "hunter2", "SEE token:", "WAIT 500ms", "\r", "SEE got", "PROMPT", "echo end\r", "PROMPT")},
 		"b4 control: typed at the arrow": {shell: "bash", files: map[string]string{"ask": above}, never: "hunter2",
 			steps: with("bash ask\r", "SEE token:", "WAIT 300ms", "hunter2\r", "SEE got 7", "PROMPT", "echo end\r", "PROMPT")},
 		"b5 vi mode, Escape and Enter, typed at the arrow": {shell: "bash", files: map[string]string{"ask": above}, never: "hunter2",
@@ -207,9 +208,9 @@ func TestUndecidedCommands(t *testing.T) {
 		"l1 dash, Ctrl-D twice, then the next command": {shell: "bash", want: []string{"touch made", "touch more"},
 			steps: []string{"echo hi\r", "PROMPT", "PS1='ready$ ' dash -i\r", "WAIT 500ms", "echo in\r", "PROMPT", "touch made", "\x04", "\x04", "WAIT 700ms", "touch more\r", "PROMPT", "echo end\r", "PROMPT"}},
 		"h1 tmux, two panes side by side, then Ctrl-C": {shell: "bash", want: []string{"touch made"},
-			steps: []string{"echo hi\r", "PROMPT", "TMUX", "/opt/homebrew/bin/tmux split-window -h 'sh ./pane'\r", "WAIT 1500ms", "PROMPT", "set -o vi\r", "PROMPT", "seq 60\r", "WAIT 700ms", "PROMPT", "touch made", "\x1b\r", "WAIT 700ms", "PROMPT", "\x03", "WAIT 300ms", "echo end\r", "PROMPT"}},
+			steps: []string{"echo hi\r", "PROMPT", "TMUX", "$BIN/tmux split-window -h 'sh ./pane'\r", "WAIT 1500ms", "PROMPT", "set -o vi\r", "PROMPT", "seq 60\r", "WAIT 700ms", "PROMPT", "touch made", "\x1b\r", "WAIT 700ms", "PROMPT", "\x03", "WAIT 300ms", "echo end\r", "PROMPT"}},
 		"h2 tmux, two panes side by side, a longer command": {shell: "bash", want: []string{"=touch a", "=touch ab"},
-			steps: []string{"echo hi\r", "PROMPT", "TMUX", "/opt/homebrew/bin/tmux split-window -h 'sh ./pane'\r", "WAIT 1500ms", "PROMPT", "set -o vi\r", "PROMPT", "seq 60\r", "WAIT 700ms", "PROMPT", "touch a", "\x1b\r", "WAIT 700ms", "PROMPT", "touch ab\r", "WAIT 700ms", "PROMPT", "echo end\r", "PROMPT"}},
+			steps: []string{"echo hi\r", "PROMPT", "TMUX", "$BIN/tmux split-window -h 'sh ./pane'\r", "WAIT 1500ms", "PROMPT", "set -o vi\r", "PROMPT", "seq 60\r", "WAIT 700ms", "PROMPT", "touch a", "\x1b\r", "WAIT 700ms", "PROMPT", "touch ab\r", "WAIT 700ms", "PROMPT", "echo end\r", "PROMPT"}},
 		"h3 tmux, one pane, a longer command": {shell: "bash", want: []string{"=touch a", "=touch ab"},
 			steps: []string{"echo hi\r", "PROMPT", "TMUX", "set -o vi\r", "PROMPT", "seq 60\r", "WAIT 700ms", "PROMPT", "touch a", "\x1b\r", "WAIT 700ms", "PROMPT", "touch ab\r", "WAIT 700ms", "PROMPT", "echo end\r", "PROMPT"}},
 		"i1 zsh, Escape-a and then Enter, late host": {shell: "zsh", want: []string{"touch one"},

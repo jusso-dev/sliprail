@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,10 +123,13 @@ func TestMissedInAModelSession(t *testing.T) {
 	var mu sync.Mutex
 	count, quality, sample := map[string]int{}, map[string]int{}, map[string][]string{}
 	var wg sync.WaitGroup
+	atOnce := make(chan struct{}, 50*runtime.NumCPU()) // or the keys and the screen come much later than they should
 	for seed := range uint64(cases) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			atOnce <- struct{}{}
+			defer func() { <-atOnce }()
 			random := rand.New(rand.NewPCG(seed, 6))
 			delays := rand.New(rand.NewPCG(seed, 7))
 			h := &modelHost{p: NewCommandParser(), out: make(chan string, 4096), mode: "shell", newln: seed%2 == 0}
@@ -209,7 +213,7 @@ func TestMissedInAModelSession(t *testing.T) {
 					result = "blocked"
 					break
 				}
-				if c.unread || forbidden.MatchString(strings.Join(c.hints, "\n")) {
+				if c.unread || strings.HasSuffix(c.Command, mismatchedNote) || forbidden.MatchString(strings.Join(c.hints, "\n")) {
 					result = "alert only"
 				}
 			}

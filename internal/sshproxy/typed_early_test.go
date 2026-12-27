@@ -303,7 +303,7 @@ func TestTypedEarlyOrdinaryReal(t *testing.T) {
 	}{
 		"o01 a heredoc":                       {"bash", []string{"cat > f <<EOF\r", "one\r", "two\r", "EOF\r", "PROMPT", idle}, []string{"cat > f <<EOF", "one", "two", "EOF"}, 0},
 		"o02 a loop in python":                {"bash", []string{"python3 -q\r", "SEE >>>", "for i in range(2):\r", w, "  print(i)\r", w, "\r", w, "quit()\r", "PROMPT", idle}, []string{"print(i)"}, 0},
-		"o12 a loop in a newer python":        {"bash", []string{"/opt/homebrew/bin/python3 -q\r", "SEE >>>", "for i in range(2):\r", w, "print(i)\r", w, "\r", w, "quit()\r", "PROMPT", idle}, []string{"print(i)"}, 0},
+		"o12 a loop in a newer python":        {"bash", []string{"$BIN/python3 -q\r", "SEE >>>", "for i in range(2):\r", w, "print(i)\r", w, "\r", w, "quit()\r", "PROMPT", idle}, []string{"print(i)"}, 0},
 		"o03 a prompt of host and folder":     {"bash", []string{"cd /\r", "PROMPT", "PS1='\\h:\\w '\r", w, "cd /etc\r", w, "ls hosts\r", w, "cd /usr\r", w, "ls -d bin\r", w, "cd /var\r", w, "ls -d log\r", w, idle}, []string{"cd /etc", "ls hosts", "cd /usr", "ls -d bin", "cd /var", "ls -d log"}, 0},
 		"o04 a prompt with only a clock":      {"bash", []string{"PS1='\\t '\r", w, "echo a1\r", "WAIT 1100ms", "echo a2\r", "WAIT 1100ms", "echo a3\r", "WAIT 1100ms", "echo a4\r", w, idle}, []string{"echo a1", "echo a2", "echo a3", "echo a4"}, 0},
 		"o05 answers typed early":             {"bash", []string{"sleep 1; read -p 'Continue? [Y/n] ' x; read -p 'Name: ' y\r", "y\r", "sam\r", "WAIT 1500ms", "PROMPT", idle}, nil, 1},
@@ -317,7 +317,7 @@ func TestTypedEarlyOrdinaryReal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if strings.Contains(name, "newer python") {
-				needs(t, "/opt/homebrew/bin/python3")
+				needs(t, "$BIN/python3")
 			} else if strings.Contains(name, "python") {
 				needs(t, "python3")
 			}

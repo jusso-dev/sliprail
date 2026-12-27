@@ -16,7 +16,7 @@ func TestPastesInTmux(t *testing.T) {
 		many = append(many, fmt.Sprintf("echo line %d", i))
 	}
 	all := map[string]undecidedCase{}
-	for _, pane := range []string{"TMUX", "TMUX zsh", "TMUX bash 5.2"} {
+	for _, pane := range []string{"TMUX old bash", "TMUX zsh", "TMUX bash 5.2"} {
 		in := func(steps ...string) []string { return append([]string{pane}, steps...) }
 		ask := "read -s -p 'Token> ' t; echo got\r"
 		if pane == "TMUX zsh" {
@@ -49,7 +49,7 @@ func TestPastesInTmux(t *testing.T) {
 				steps: in(ask, "AFTER Token> ", paste("hunter2-a\rhunter2-b\r"), "WAIT 500ms", "\r", "WAIT 300ms", "\r", "PROMPT", "echo end\r", "PROMPT")},
 		}
 		// Nothing of these runs. But on the screen, a late shell that has run the first line looks the same, so the log says that.
-		if pane != "TMUX" {
+		if pane != "TMUX old bash" {
 			cases["Ctrl-C after it"] = undecidedCase{never: "echo b", want: []string{"echo a" + mayHaveRunNote, "echo end"}, full: true,
 				steps: in(paste("echo a\recho b\r"), "WAIT 400ms", "\x03", "WAIT 300ms", "PROMPT", "echo end\r", "PROMPT")}
 			cases["the session ends before Enter"] = undecidedCase{never: "echo b", want: []string{"echo a" + mayHaveRunNote, "echo end"}, full: true,
@@ -58,7 +58,7 @@ func TestPastesInTmux(t *testing.T) {
 		for name, c := range cases {
 			c.shell = "bash"
 			for i, step := range c.steps {
-				c.steps[i] = strings.ReplaceAll(step, "$TMUX_SPLIT", "/opt/homebrew/bin/tmux split-window -h 'sh ./pane'")
+				c.steps[i] = strings.ReplaceAll(step, "$TMUX_SPLIT", "$BIN/tmux split-window -h 'sh ./pane'")
 			}
 			all[strings.TrimSpace(strings.TrimPrefix(pane, "TMUX"))+" "+name] = c
 		}

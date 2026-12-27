@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,9 +15,12 @@ import (
 )
 
 // inContainer starts a shell in a throwaway container without a network, for programs that a Mac does not have. The setup runs
-// first, and is not a part of the session. It uses Docker, so it only runs with SLIPRAIL_TEST_CONTAINERS=1.
+// first, and is not a part of the session. It uses Docker, so it only runs with SLIPRAIL_TEST_CONTAINERS=1. Linux has bash 5 itself.
 func inContainer(t *testing.T, image, setup, shell string) *realShell {
 	t.Helper()
+	if image == linuxBash && runtime.GOOS == "linux" {
+		return startRealShell(t, "sh", "-c", setup+"\nexec "+shell)
+	}
 	socket := colimaSocket()
 	if _, err := os.Stat(socket); err != nil || os.Getenv("SLIPRAIL_TEST_CONTAINERS") == "" {
 		t.Skip("needs colima, and SLIPRAIL_TEST_CONTAINERS=1")
@@ -75,6 +79,11 @@ func runProof(t *testing.T, cases map[string]proofCase) {
 					t.Skip("needs SLIPRAIL_TEST_CONTAINERS=1")
 				}
 			}
+			steps := slices.Clone(c.steps)
+			for i := range steps {
+				steps[i] = strings.Replace(steps[i], "DOCKER", "$BIN/docker -H unix://"+colimaSocket(), 1)
+			}
+			steps = findPrograms(t, steps)
 			t.Parallel()
 			files := map[string]string{}
 			for file, text := range c.files {
@@ -101,10 +110,6 @@ su postgres -c "PATH=$PATH:/usr/lib/postgresql/16/bin; initdb -D /tmp/db -A trus
 						t.Fatal(err)
 					}
 				}
-			}
-			steps := slices.Clone(c.steps)
-			for i := range steps {
-				steps[i] = strings.Replace(steps[i], "DOCKER", "/opt/homebrew/bin/docker -H unix://"+colimaSocket(), 1)
 			}
 			log := earlyShell(t, r, steps...)
 			if c.never != "" && log.holds(c.never) {
@@ -284,7 +289,7 @@ func TestEarlyProofNotShownYet(t *testing.T) {
 	hi := []string{"echo hi\r", "PROMPT"}
 	const busy = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000)\r"
 	runProof(t, map[string]proofCase{
-		"n1 node, typed ahead": {shell: "bash", steps: append(slices.Clone(hi), "/opt/homebrew/bin/node -i\r", "SEE more information", proofNext, "1+1\r", proofNext, busy, "require('fs').writeFileSync('made', '')\r", "WAIT 4s", proofNext, proofIdle, "2+2\r", proofNext, ".exit\r", "PROMPT"),
+		"n1 node, typed ahead": {shell: "bash", steps: append(slices.Clone(hi), "$BIN/node -i\r", "SEE more information", proofNext, "1+1\r", proofNext, busy, "require('fs').writeFileSync('made', '')\r", "WAIT 4s", proofNext, proofIdle, "2+2\r", proofNext, ".exit\r", "PROMPT"),
 			want: []string{"writeFileSync"}},
 		"n2 a router (stand-in), typed ahead": {shell: "bash", files: map[string]string{"router": fakeRouter}, steps: append(slices.Clone(hi), "python3 router\r", "SEE web-rt#", "show version\r", proofNext, "ping 10.0.0.9\r", "reload in 5\r", "WAIT 3s", proofNext, proofIdle, "show clock\r", proofNext, "exit\r", "PROMPT"),
 			alerts: 1}, // the command writes to the same row, so this is left out with an alert
@@ -295,9 +300,9 @@ func TestEarlyProofNotShownYet(t *testing.T) {
 		"n3 psql, typed ahead": {shell: "postgres", steps: append(slices.Clone(hi), "psql -U postgres -h /tmp\r", "WAIT 1s", "select 1;\r", proofNext, "select pg_sleep(2);\r", "create table made(a int);\r", "drop table made;\r", "WAIT 2s", proofIdle, "\\q\r", "PROMPT"),
 			want: []string{"select pg_sleep(2);", "create table made(a int);", "drop table made;"}},
 		"n4 a container that starts, typed ahead": {shell: "bash", steps: append(slices.Clone(hi), "DOCKER run --rm -it --pull never --network none alpine:3 sh\r", "touch a1\r", "touch a2\r", "SEE a2", "WAIT 3s", "ls /\r", proofNext, "exit\r", "PROMPT"), want: []string{"touch a1", "touch a2", "ls /"}},
-		"n5 node, a function over four lines":     {shell: "bash", steps: append(slices.Clone(hi), "/opt/homebrew/bin/node -i\r", "SEE more information", proofNext, "1+1\r", proofNext, "function f() {\r", proofNext, "return 41\r", proofNext, "}\r", proofNext, ".exit\r", "PROMPT"), want: []string{"function f() {", "return 41"}},
+		"n5 node, a function over four lines":     {shell: "bash", steps: append(slices.Clone(hi), "$BIN/node -i\r", "SEE more information", proofNext, "1+1\r", proofNext, "function f() {\r", proofNext, "return 41\r", proofNext, "}\r", proofNext, ".exit\r", "PROMPT"), want: []string{"function f() {", "return 41"}},
 		"n6 tclsh, a procedure over three lines":  {shell: "bash", steps: append(slices.Clone(hi), "/usr/bin/tclsh\r", proofNext, "puts 1\r", proofNext, "proc f {} {\r", proofPause, "puts 41\r", proofPause, "}\r", proofNext, "exit\r", "PROMPT"), want: []string{"proc f {} {"}, alerts: 1},
-		"n7 php, a function over three lines":     {shell: "bash", steps: append(slices.Clone(hi), "/opt/homebrew/bin/php -a\r", "SEE php >", "echo 1;\r", proofNext, "function f() {\r", proofNext, "return 41;\r", proofNext, "}\r", proofNext, "exit\r", "PROMPT"), want: []string{"function f() {", "return 41;"}},
+		"n7 php, a function over three lines":     {shell: "bash", steps: append(slices.Clone(hi), "$BIN/php -a\r", "SEE php >", "echo 1;\r", proofNext, "function f() {\r", proofNext, "return 41;\r", proofNext, "}\r", proofNext, "exit\r", "PROMPT"), want: []string{"function f() {", "return 41;"}},
 	})
 }
 

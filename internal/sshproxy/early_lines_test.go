@@ -180,8 +180,13 @@ func guardWithDatabase(t *testing.T) (*sql.DB, *pam.Service, *CommandGuard) {
 // is in the log.
 func TestCommandTypedAfterAnEarlyAnswerIsLogged(t *testing.T) {
 	t.Parallel()
-	r := shellWithFiles(t, "bash", map[string]string{"ask": "sleep 1; read -s -p 'Password: ' x; echo; sleep 0.3"})
-	r.play("bash ask\r", "hunter2\r", "touch made\r", "")
+	// The question comes once the answer has been typed, however slow this computer is.
+	r := shellWithFiles(t, "bash", map[string]string{"ask": "until [ -e typed ]; do sleep 0.1; done; read -s -p 'Password: ' x; echo; sleep 0.3"})
+	r.play("bash ask\r", "hunter2\r", "touch made\r")
+	if err := os.WriteFile(filepath.Join(r.dir, "typed"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.play("")
 	waitForMade(t, r)
 	r.play("echo end\r")
 	r.guard.Finish()

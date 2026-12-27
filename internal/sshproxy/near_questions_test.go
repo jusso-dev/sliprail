@@ -30,7 +30,7 @@ func TestSecretsNearPrompts(t *testing.T) {
 		"c2 a hint between the question and the arrow": {shell: "bash", files: map[string]string{"ask": "sleep 1.5; echo 'Paste the API token:'; echo '(from https://portal.example.com/tokens)'; read -e -p '> ' x; echo got ${#x}"}, never: "hunter2",
 			steps: and("bash ask\r", "WAIT 300ms", "hunter2", "SEE portal", "WAIT 500ms", "\r", "SEE got 7")},
 		"d1 terraform, a variable that is not marked as sensitive": {shell: "bash", files: map[string]string{"main.tf": "variable \"db_password\" { type = string }\n"}, never: "hunter2",
-			steps: append(with("export CHECKPOINT_DISABLE=1\r", "PROMPT", "/opt/homebrew/bin/terraform plan\r", "SEE var.db_password", "WAIT 400ms", "hunter2\r", "WAIT 1500ms"), end...)},
+			steps: append(with("export CHECKPOINT_DISABLE=1\r", "PROMPT", "$BIN/terraform plan\r", "SEE var.db_password", "WAIT 400ms", "hunter2\r", "WAIT 1500ms"), end...)},
 	})
 }
 
@@ -81,7 +81,7 @@ func TestProgramsThatAskForSecrets(t *testing.T) {
 		return append(append(append([]string{}, hi...), steps...), "PROMPT", "WAIT 1700ms", "echo end\r", "PROMPT")
 	}
 	git := []string{"export GIT_CONFIG_NOSYSTEM=1; python3 deny &\r", "PROMPT", "while [ ! -s port ]; do sleep 0.1; done\r", "WAIT 1s", "PROMPT", "git ls-remote http://127.0.0.1:$(cat port)/x\r", "SEE Username for"}
-	aws := []string{"/opt/homebrew/bin/aws configure\r", "SEE Access Key ID"}
+	aws := []string{"$BIN/aws configure\r", "SEE Access Key ID"}
 	req := []string{"openssl req -new -newkey rsa:2048 -nodes -keyout k.pem -out r.pem\r", "SEE Country Name"}
 	key := []string{"ssh-keygen -t ed25519 -f key\r", "SEE nter passphrase"}
 	vault := map[string]string{"ask": "import getpass, time\nprint('starting'); time.sleep(1)\ngetpass.getpass('Vault password: '); input('Vault name: '); getpass.getpass('Again: ')\n"}

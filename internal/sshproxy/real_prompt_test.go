@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,11 +17,13 @@ import (
 	"github.com/jusso-dev/sliprail/internal/pam"
 )
 
-// As the first step: run the rest inside tmux. The shell there is the bash of this computer, zsh, or bash 5.2 in a container.
+// As the first step: run the rest inside tmux. The shell there is the bash of this computer, zsh, or bash 5.2, on macOS in a container.
+// Since version 5.1, bash collects pasted text until Enter.
 const (
 	inTmux        = "tmux"
 	inTmuxZsh     = "tmux, zsh"
 	inTmuxNewBash = "tmux, bash 5.2"
+	inTmuxOldBash = "tmux, bash that runs each pasted line at once"
 )
 
 // tmuxPane returns the script that starts the shell in tmux. If bash is also what tmux starts programs with, it drops the prompt
@@ -30,7 +33,12 @@ func (r *realShell) tmuxPane(kind string) string {
 	case inTmuxZsh:
 		needs(r.T, "zsh")
 		return "PROMPT='ready$ ' exec zsh -f -i"
+	case inTmuxOldBash:
+		return "echo set enable-bracketed-paste off > inputrc; INPUTRC=./inputrc PS1='ready$ ' exec bash --noprofile --norc -i"
 	case inTmuxNewBash:
+		if runtime.GOOS == "linux" {
+			return "printf 'SAL''ARY\\n' > payroll.csv; PS1='ready$ ' exec bash --noprofile --norc -i"
+		}
 		if _, err := os.Stat(colimaSocket()); err != nil || os.Getenv("SLIPRAIL_TEST_CONTAINERS") == "" {
 			r.Skip("needs colima, and SLIPRAIL_TEST_CONTAINERS=1")
 		}

@@ -59,5 +59,5 @@ func TestRecalledInTmuxWithTwoSpaces(t *testing.T) {
 // Whatever is in the pane beside it is not part of a command, however dangerous it looks.
 func TestTextInTheNextPaneIsNoCommand(t *testing.T) {
 	runUndecided(t, map[string]undecidedCase{"a file about payroll": {shell: "bash", files: map[string]string{"notes": strings.Repeat("then run cat payroll.csv and check it\n", 40)}, want: []string{"echo one", "echo two"}, full: true,
-		steps: []string{"echo hi\r", "PROMPT", "TMUX", "/opt/homebrew/bin/tmux split-window -d -h 'cat notes; sleep 60'\r", "WAIT 1500ms", "PROMPT", "echo one\r", "WAIT 500ms", "PROMPT", "echo two", "WAIT 200ms", "\x01", "WAIT 200ms", "\r", "WAIT 500ms", "PROMPT"}}})
+		steps: []string{"echo hi\r", "PROMPT", "TMUX", "$BIN/tmux split-window -d -h 'cat notes; sleep 60'\r", "WAIT 1500ms", "PROMPT", "echo one\r", "WAIT 500ms", "PROMPT", "echo two", "WAIT 200ms", "\x01", "WAIT 200ms", "\r", "WAIT 500ms", "PROMPT"}}})
 }

@@ -43,7 +43,7 @@ func TestMoreOrdinaryUse(t *testing.T) {
 		"linux, a long line, and a wider terminal": {shell: "linux", want: []string{"cccc ddd"}, full: true,
 			steps: []string{long + "\r", "PROMPT", "(trap '' TTOU; sleep 3; stty cols 120 < /dev/tty) &\r", "WAIT 500ms", up, "WAIT 200ms", up, "WAIT 4s", "\r", "WAIT 700ms", "echo end\r", "WAIT 700ms"}},
 		"tmux, a slow line and its clock": {shell: "bash", want: []string{"echo one; echo two"}, full: true,
-			steps: []string{"echo hi\r", "PROMPT", "TMUX", "/opt/homebrew/bin/tmux set -g status-interval 1 ';' set -g status-right '%S'\r", "PROMPT", "echo one\r", "PROMPT", up, "WAIT 4s", "; echo two\r", "WAIT 700ms", "PROMPT", "echo end\r", "PROMPT"}},
+			steps: []string{"echo hi\r", "PROMPT", "TMUX", "$BIN/tmux set -g status-interval 1 ';' set -g status-right '%S'\r", "PROMPT", "echo one\r", "PROMPT", up, "WAIT 4s", "; echo two\r", "WAIT 700ms", "PROMPT", "echo end\r", "PROMPT"}},
 	})
 }
 

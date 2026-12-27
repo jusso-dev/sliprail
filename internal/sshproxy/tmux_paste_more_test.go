@@ -5,14 +5,14 @@ import (
 	"testing"
 )
 
-const reviewSplit = "/opt/homebrew/bin/tmux split-window -h 'sh ./pane'\r"
+const reviewSplit = "$BIN/tmux split-window -h 'sh ./pane'\r"
 
 // A shell that does not collect pasted text (bash 3.2 to 5.0, dash) runs each line at once. In a narrow pane, a line that needs two rows
 // is never "shown" as far as lineIsShown can tell, so paneCollects takes it as collected. The line has run, but the parser keeps it open.
 func TestPasteTakenAsCollected(t *testing.T) {
 	paste := func(text string) string { return pasteOn + text + pasteOff }
 	split := func(steps ...string) []string {
-		return append([]string{"echo hi\r", "PROMPT", "TMUX", reviewSplit, "WAIT 1500ms", "PROMPT", "echo first\r", "WAIT 300ms", "PROMPT"}, steps...)
+		return append([]string{"echo hi\r", "PROMPT", "TMUX old bash", reviewSplit, "WAIT 1500ms", "PROMPT", "echo first\r", "WAIT 300ms", "PROMPT"}, steps...)
 	}
 	const pad = "; : a-comment-that-makes-the-line-longer"
 	files := map[string]string{
@@ -43,9 +43,9 @@ func TestPasteTakenAsCollected(t *testing.T) {
 			steps: split(paste("cat env; PS1='[sam@web1 ~]$ ' bash --norc -i"+pad+"\r"), "WAIT 900ms", "ls en\t", "WAIT 300ms", "\r", "WAIT 500ms", "echo end\r", "WAIT 500ms")},
 		// The same without a split window, if the host is late once.
 		"late host, a secret at a visible question": {shell: "bash", files: files, never: "hunter2",
-			steps: []string{"echo hi\r", "PROMPT", "TMUX", "echo first\r", "WAIT 300ms", "PROMPT", "HOLD 900ms", paste("bash ask\r"), "SEE API token:", "WAIT 400ms", "hunter2\r", "WAIT 500ms", "PROMPT", "echo end\r", "PROMPT"}},
+			steps: []string{"echo hi\r", "PROMPT", "TMUX old bash", "echo first\r", "WAIT 300ms", "PROMPT", "HOLD 900ms", paste("bash ask\r"), "SEE API token:", "WAIT 400ms", "hunter2\r", "WAIT 500ms", "PROMPT", "echo end\r", "PROMPT"}},
 		"late host, stopped with Ctrl-C": {shell: "bash", want: []string{"touch made"},
-			steps: []string{"echo hi\r", "PROMPT", "TMUX", "echo first\r", "WAIT 300ms", "PROMPT", "HOLD 900ms", paste("touch made; sleep 30\r"), "WAIT 1500ms", "\x03", "WAIT 400ms", "PROMPT", "echo end\r", "PROMPT"}},
+			steps: []string{"echo hi\r", "PROMPT", "TMUX old bash", "echo first\r", "WAIT 300ms", "PROMPT", "HOLD 900ms", paste("touch made; sleep 30\r"), "WAIT 1500ms", "\x03", "WAIT 400ms", "PROMPT", "echo end\r", "PROMPT"}},
 	})
 }
 

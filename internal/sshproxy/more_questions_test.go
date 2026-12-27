@@ -94,7 +94,7 @@ func TestEarlyLinesOfClients(t *testing.T) {
 		"juniper": "admin@syd-fw1> ", "mikrotik": "[admin@MikroTik] > ", "vault": "vault> ", "sqlite": "sqlite> "} {
 		// Several commands are pasted at once, and then the database is changed, as with "use".
 		cases[name] = undecidedCase{shell: "bash", files: client(prompt), want: []string{"=show one", "=show two", "=show three"}, full: true,
-			steps: []string{"echo hi\r", "PROMPT", "/opt/homebrew/bin/python3 client\r", "AFTER " + prompt, "first\r", "AFTER " + prompt, "show one\r", "show two\r", "show three\r", "WAIT 3s", "AFTER " + prompt, "quit\r", "PROMPT", "WAIT 1500ms"}}
+			steps: []string{"echo hi\r", "PROMPT", "$BIN/python3 client\r", "AFTER " + prompt, "first\r", "AFTER " + prompt, "show one\r", "show two\r", "show three\r", "WAIT 3s", "AFTER " + prompt, "quit\r", "PROMPT", "WAIT 1500ms"}}
 	}
 	runUndecided(t, cases)
 }
@@ -109,8 +109,8 @@ func TestEarlySecretsAfterAClient(t *testing.T) {
 	} {
 		cases[name] = undecidedCase{shell: "bash", never: "hunter2", files: map[string]string{"client": strings.ReplaceAll(client, "%s", c[0]),
 			"ask": "import readline, time\ntime.sleep(1.5)\nx = input('" + c[1] + "')\nprint('got', len(x))\n"},
-			steps: []string{"echo hi\r", "PROMPT", "/opt/homebrew/bin/python3 client\r", "AFTER " + c[0], "first\r", "AFTER " + c[0], "second\r", "AFTER " + c[0], "quit\r", "PROMPT",
-				"/opt/homebrew/bin/python3 ask\r", "WAIT 500ms", "hunter2\r", "SEE got 7", "PROMPT", "WAIT 1700ms", "echo end\r", "PROMPT"}}
+			steps: []string{"echo hi\r", "PROMPT", "$BIN/python3 client\r", "AFTER " + c[0], "first\r", "AFTER " + c[0], "second\r", "AFTER " + c[0], "quit\r", "PROMPT",
+				"$BIN/python3 ask\r", "WAIT 500ms", "hunter2\r", "SEE got 7", "PROMPT", "WAIT 1700ms", "echo end\r", "PROMPT"}}
 	}
 	runUndecided(t, cases)
 }
@@ -119,7 +119,7 @@ func TestEarlySecretsAfterAClient(t *testing.T) {
 func TestSecretsInRealPrograms(t *testing.T) {
 	end := []string{"PROMPT", "WAIT 1700ms", "echo end\r", "PROMPT"}
 	config := func(steps ...string) []string {
-		return append(append([]string{"export RCLONE_CONFIG=./r.conf\r", "PROMPT", "/opt/homebrew/bin/rclone config\r", "SEE n/s/q>", "n\r", "SEE name>", "backup\r", "SEE Storage>", "azureblob\r",
+		return append(append([]string{"export RCLONE_CONFIG=./r.conf\r", "PROMPT", "$BIN/rclone config\r", "SEE n/s/q>", "n\r", "SEE name>", "backup\r", "SEE Storage>", "azureblob\r",
 			"SEE account>", "acmebackup\r", "SEE env_auth>", "\r", "SEE \nkey>", "\r"}, steps...), append([]string{"WAIT 400ms", "\x03"}, end...)...)
 	}
 	runUndecided(t, map[string]undecidedCase{
