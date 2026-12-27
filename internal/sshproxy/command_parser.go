@@ -193,8 +193,9 @@ var (
 	// nextLine matches the prompt of SQL*Plus for the next line of a statement.
 	nextLine = regexp.MustCompile(`^ {0,2}\d{1,3}  $`)
 	yesOrNo  = regexp.MustCompile(`(?i)[\[(]\s*y(es)?\s*/\s*no?\s*[\])]\s*[?:]?\s*$`)
-	// keyQuestion matches a question that a single key can answer. A label such as "Checking the disk: " asks for nothing.
-	keyQuestion = regexp.MustCompile(`\?\s*([\[(][^\])]*[\])]\s*)?$|[\[(][^\])]*[/-][^\])]*[\])]\s*:?\s*$`)
+	// keyQuestion matches a question that a single key can answer, such as "[y/N]", "(a/b/c)" or "[1-3]". A label such as "Checking the disk: "
+	// asks for nothing, and neither does "[web-01]: ", "[2026-12-28] ", "(dry-run) " or "[1/3] ".
+	keyQuestion = regexp.MustCompile(`\?\s*([\[(][^\])]*[\])]\s*)?$|[\[(]\s*([A-Za-z?]+(\s*/\s*[A-Za-z?]+)+|\d(\s*/\s*\d){2,}|\d\s*-\s*\d{1,2}|[A-Za-z]\s*-\s*[A-Za-z])\s*[\])]\s*:?\s*$`)
 	shortAnswer = regexp.MustCompile(`^(?i)(y|yes|n|no|\d{1,2})$`)
 	// earlyAnswer matches what answers one or more questions, such as "yy" or a code of six digits.
 	earlyAnswer = regexp.MustCompile(`^(?i)([yn]{1,3}|yes|no|\d{1,8})$`)
@@ -2226,7 +2227,9 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	case strings.Contains(shown.before, "\n"):
 		// Something else wrote to the screen while the line was typed, such as a job in the background.
 		if !prompt.severalRows && isInterrupted(squeeze(shown.text), squeeze(typed)) {
-			return one(typed)
+			commands := one(typed)
+			commands[0].hints = []string{shown.text} // the shell can have written the other rows too, as for an abbreviation
+			return commands
 		}
 		p.line.forget()
 		return []ExtractedCommand{{Command: hiddenInput, Redacted: true, also: []string{typed}, unread: true}}

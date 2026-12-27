@@ -401,32 +401,35 @@ func (g *Gateway) handleBastionConn(ctx context.Context, rawConn net.Conn, hostS
 			_ = client.SendAuthBanner("[SLIPRAIL] " + message + "\n")
 		}
 	}
+	noted := false // the audit log has an attempt without a ticket from this connection
+	byName := func(c ssh.ConnMetadata) (*ssh.Permissions, error) {
+		perms, err := validateUserToken(c.User())
+		switch {
+		case err == nil:
+			return perms, nil
+		case strings.HasPrefix(c.User(), bastionTicketPrefix):
+			explain(ticketRefused)
+			return nil, &ssh.PartialSuccessError{} // no method is left
+		}
+		noted = true
+		explain(ticketNeeded)
+		return nil, err
+	}
 	srvCfg := &ssh.ServerConfig{
-		PreAuthConnCallback: func(c ssh.ServerPreAuthConn) { client = c },
-		NoClientAuth:        true,
-		NoClientAuthCallback: func(c ssh.ConnMetadata) (*ssh.Permissions, error) {
-			perms, err := validateUserToken(c.User())
-			switch {
-			case err == nil:
-				return perms, nil
-			case strings.HasPrefix(c.User(), bastionTicketPrefix):
-				explain(ticketRefused)
-				return nil, &ssh.PartialSuccessError{} // no method is left
-			}
-			explain(ticketNeeded)
-			return nil, err
-		},
+		PreAuthConnCallback:  func(c ssh.ServerPreAuthConn) { client = c },
+		NoClientAuth:         true,
+		NoClientAuthCallback: byName,
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 			if strings.HasPrefix(c.User(), bastionTicketPrefix) {
-				return validateUserToken(c.User())
+				return byName(c)
 			}
 			return validateUserToken(string(pass))
 		},
 		KeyboardInteractiveCallback: func(c ssh.ConnMetadata, _ ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
-			if !strings.HasPrefix(c.User(), bastionTicketPrefix) {
+			if noted && !strings.HasPrefix(c.User(), bastionTicketPrefix) {
 				return nil, errors.New("the name is not a ticket") // it has been counted already, when the client began
 			}
-			return validateUserToken(c.User())
+			return byName(c)
 		},
 	}
 	if banner := strings.TrimSpace(sanitiseTerminalText(g.cfg.SessionBanner)); banner != "" {
