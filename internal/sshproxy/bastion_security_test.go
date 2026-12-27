@@ -267,15 +267,18 @@ func TestHostKeyFingerprintMatchesCaseSensitiveBase64Digest(t *testing.T) {
 func TestTerminationExtensionBannerSanitisationAndWSOriginSchemeGuard(t *testing.T) {
 	// 1. Termination and extension banners strip OSC 52 / CSI / NUL escape sequences from operator-supplied fields.
 	termBanner := formatTerminationBanner(
-		pam.SessionKilled,
 		"bob\x1b]0;spoof\x07@acme.demo",
 		"Containment\x1b]52;c;ZXZpbA==\x07\x1b[2J\x00 now",
 	)
 	if strings.Contains(termBanner, "]52;") || strings.Contains(termBanner, "]0;spoof") || strings.Contains(termBanner, "\x1b[2J") || strings.Contains(termBanner, "\x00") {
 		t.Fatalf("expected ANSI/OSC escape sequences stripped from termination banner, got %q", termBanner)
 	}
-	if !strings.Contains(termBanner, "Session killed by bob@acme.demo: Containment now") {
+	if !strings.Contains(termBanner, "bob@acme.demo ended this session: Containment now") {
 		t.Fatalf("expected readable termination text preserved, got %q", termBanner)
+	}
+
+	if own := formatTerminationBanner("system:timer", pam.ReasonTimeEnded); !strings.Contains(own, "This session was ended. The approved time ended") || strings.Contains(own, "system:") {
+		t.Fatalf("Sliprail itself ended the session, but the text is %q", own)
 	}
 
 	extBanner := formatExtensionBanner(
@@ -286,7 +289,7 @@ func TestTerminationExtensionBannerSanitisationAndWSOriginSchemeGuard(t *testing
 	if strings.Contains(extBanner, "]52;") || strings.Contains(extBanner, "\x1b[31m") {
 		t.Fatalf("expected ANSI/OSC escape sequences stripped from extension banner, got %q", extBanner)
 	}
-	if !strings.Contains(extBanner, "JIT grant extended until 2026-12-26T04:00:00Z by approver@acme.demo (Change window extended)") {
+	if !strings.Contains(extBanner, "Access extended until 26 Dec 2026 15:00 AEDT by approver@acme.demo (Change window extended)") {
 		t.Fatalf("expected readable extension text preserved, got %q", extBanner)
 	}
 

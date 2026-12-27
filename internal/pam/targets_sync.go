@@ -109,8 +109,8 @@ func (s *Service) ImportTargetsBundle(ctx context.Context, actor *auth.User, cli
 	if actor == nil || actor.Role != auth.RoleAdmin {
 		return TargetImportResult{}, ErrForbidden
 	}
-	if len(inputs) == 0 {
-		return TargetImportResult{}, errors.New("at least one target entry is required for import")
+	if inputs == nil { // an empty list is what a server without targets exports, and an import never deletes a target
+		return TargetImportResult{}, errors.New("there is no list of targets in this file (targets)")
 	}
 	if len(inputs) > 500 {
 		return TargetImportResult{}, errors.New("declarative import cannot exceed 500 targets per request")

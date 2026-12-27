@@ -107,7 +107,7 @@ func (g *Gateway) handleIssueBastionTicket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if target.Protocol != pam.ProtocolSSH {
-		api.WriteError(w, http.StatusBadRequest, "native SSH bastion tickets apply only to ssh targets")
+		api.WriteError(w, http.StatusBadRequest, "only SSH targets can be used with an SSH client")
 		return
 	}
 	if !target.UseSSHCA && target.CredentialID == "" {
@@ -163,7 +163,7 @@ func (g *Gateway) handleIssueBastionTicket(w http.ResponseWriter, r *http.Reques
 	}
 	if len(g.bastionTickets) >= maxPendingBastionTickets {
 		g.bastionMu.Unlock()
-		api.WriteError(w, http.StatusTooManyRequests, "too many pending unredeemed SSH bastion tickets; try again shortly")
+		api.WriteError(w, http.StatusTooManyRequests, "too many SSH commands are waiting to be used, so try again in two minutes")
 		return
 	}
 	g.bastionTickets[tokHash] = &pendingBastionTicket{
@@ -1004,7 +1004,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 			_ = upClient.Close()
 
 			if status == pam.SessionKilled || status == pam.SessionExpired {
-				banner = formatTerminationBanner(status, actorEmail, reason)
+				banner = formatTerminationBanner(actorEmail, reason)
 				safeReason := strings.TrimSpace(sanitiseTerminalText(reason))
 				_ = recorder.WriteOutput([]byte(banner))
 				_ = recorder.WriteMarker(fmt.Sprintf("%s: %s", status, safeReason))

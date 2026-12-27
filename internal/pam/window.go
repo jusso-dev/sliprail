@@ -167,7 +167,7 @@ func formatWindowDenial(t Target, localNow time.Time, tzName string) string {
 		spec = append(spec, t.WindowStart+"-"+t.WindowEnd)
 	}
 	windowDesc := strings.Join(spec, " ") + " " + tzName
-	return fmt.Sprintf("target %s only permits standard JIT access during %s (current local time: %s); use audited Break-Glass for genuine emergencies",
+	return fmt.Sprintf("target %s can be used only during %s (it is %s now). Use emergency access if you really cannot wait",
 		t.Name, windowDesc, localNow.Format("Mon 15:04 MST"))
 }
 

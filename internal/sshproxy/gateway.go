@@ -140,17 +140,23 @@ func (g *Gateway) formattedSessionBanner(targetName, grantID string) string {
 	return fmt.Sprintf("\r\n\x1b[1;33m[SLIPRAIL NOTICE]\x1b[0m %s\r\n\x1b[2mTarget %s, request %s\x1b[0m\r\n\r\n", normalised, safeTarget, safeGrant)
 }
 
-func formatTerminationBanner(status pam.SessionStatus, actorEmail, reason string) string {
-	safeActor := strings.TrimSpace(sanitiseTerminalText(actorEmail))
-	safeReason := strings.TrimSpace(sanitiseTerminalText(reason))
-	return fmt.Sprintf("\r\n\x1b[1;31m[SLIPRAIL] Session %s by %s: %s\x1b[0m\r\n", status, safeActor, safeReason)
+// formatTerminationBanner tells an operator who ended the session, and why. Sliprail itself is not a person, so it is not named.
+func formatTerminationBanner(actorEmail, reason string) string {
+	who := "This session was ended."
+	if actor := strings.TrimSpace(sanitiseTerminalText(actorEmail)); actor != "" && !strings.HasPrefix(actor, "system:") {
+		who = actor + " ended this session:"
+	}
+	return fmt.Sprintf("\r\n\x1b[1;31m[SLIPRAIL] %s %s\x1b[0m\r\n", who, strings.TrimSpace(sanitiseTerminalText(reason)))
 }
 
 func formatExtensionBanner(newExpStr, actorEmail, reason string) string {
 	safeExp := strings.TrimSpace(sanitiseTerminalText(newExpStr))
+	if t, err := store.ParseTime(newExpStr); err == nil {
+		safeExp = t.In(store.ReportZone).Format("2 Jan 2006 15:04 MST")
+	}
 	safeActor := strings.TrimSpace(sanitiseTerminalText(actorEmail))
 	safeReason := strings.TrimSpace(sanitiseTerminalText(reason))
-	return fmt.Sprintf("\r\n\x1b[1;36m[SLIPRAIL] JIT grant extended until %s by %s (%s)\x1b[0m\r\n", safeExp, safeActor, safeReason)
+	return fmt.Sprintf("\r\n\x1b[1;36m[SLIPRAIL] Access extended until %s by %s (%s)\x1b[0m\r\n", safeExp, safeActor, safeReason)
 }
 
 // validateWebSocketOriginScheme blocks cross-site (Fetch Metadata) and HTTPS-to-HTTP origin
@@ -703,7 +709,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 			_ = sshClient.Close()
 
 			if status == pam.SessionKilled || status == pam.SessionExpired {
-				banner = formatTerminationBanner(status, actorEmail, reason)
+				banner = formatTerminationBanner(actorEmail, reason)
 				_ = recorder.WriteOutput([]byte(banner))
 				_ = recorder.WriteMarker(fmt.Sprintf("%s: %s", status, safeReason))
 				broadcaster.PublishOutput([]byte(banner))
@@ -793,7 +799,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 			Type:      "grant_extended",
 			SessionID: sessionID,
 			ExpiresAt: newExpStr,
-			Message:   fmt.Sprintf("JIT grant extended by %s (%s)", safeActor, safeReason),
+			Message:   fmt.Sprintf("Access extended by %s (%s)", safeActor, safeReason),
 		})
 	})
 	if current, _, err := g.pam.ValidateActiveGrant(context.Background(), grant.ID, user.ID); err != nil {

@@ -462,7 +462,7 @@ func (e *execRecording) end(status pam.SessionStatus, by, reason string) {
 			go func() { _ = cluster.CloseNow() }()
 		}
 		if status == pam.SessionKilled || status == pam.SessionExpired {
-			notice = []byte(sshproxy.TerminationNotice(status, by, reason))
+			notice = []byte(sshproxy.TerminationNotice(by, reason))
 			_ = e.recorder.WriteOutput(notice)
 			_ = e.recorder.WriteMarker(fmt.Sprintf("%s: %s", status, reason))
 			e.broadcaster.PublishOutput(notice)

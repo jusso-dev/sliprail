@@ -484,7 +484,7 @@ func (b *Broker) IssueEphemeralUserCert(
 	}
 	now := time.Now().UTC()
 	if validBefore.IsZero() || !validBefore.After(now) {
-		return nil, errors.New("JIT grant has already expired; cannot issue ephemeral SSH certificate")
+		return nil, errors.New("the access has ended, so there is no certificate for it")
 	}
 	if validBefore.Sub(now) > maxEphemeralCertTTL {
 		return nil, fmt.Errorf("ephemeral SSH certificate lifetime exceeds hard 24h security ceiling")

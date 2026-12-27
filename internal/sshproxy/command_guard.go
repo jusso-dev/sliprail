@@ -52,7 +52,7 @@ type BlockedCommand struct {
 }
 
 func (b *BlockedCommand) String() string {
-	return fmt.Sprintf("Command blocked by guardrail policy [%s]: %s", b.RuleID, b.Reason)
+	return fmt.Sprintf("A rule blocks this command (%s): %s", b.RuleID, b.Reason)
 }
 
 // NewCommandGuard creates a guard for one session. The identity entry supplies the actor, target,
@@ -509,8 +509,8 @@ func (g *CommandGuard) record(action, outcome, severity, reason string, details 
 }
 
 // TerminationNotice is the message shown to an operator whose session was ended for them.
-func TerminationNotice(status pam.SessionStatus, by, reason string) string {
-	return formatTerminationBanner(status, by, reason)
+func TerminationNotice(by, reason string) string {
+	return formatTerminationBanner(by, reason)
 }
 
 // WriteInput records input sent to a command that has no terminal, such as a piped script. Terminal

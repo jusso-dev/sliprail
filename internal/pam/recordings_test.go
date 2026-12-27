@@ -434,3 +434,27 @@ func TestInterruptedEncryptionIsDoneAtTheNextStart(t *testing.T) {
 		t.Errorf("synchronous is %d afterwards, %v", level, err)
 	}
 }
+
+// A server without rules or targets exports an empty list. Importing that changes nothing, but a file without the list is a mistake.
+func TestImportOfAnEmptyExport(t *testing.T) {
+	ctx, e := context.Background(), newRecordingEnv(t)
+	bundle, err := e.svc.ExportCommandPoliciesBundle(ctx, "Example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := e.svc.ImportCommandPoliciesBundle(ctx, e.person, "", bundle.Policies, false); err != nil || len(res.Created)+len(res.Updated) != 0 {
+		t.Errorf("rules: %+v %v", res, err)
+	}
+	if _, err := e.svc.ImportCommandPoliciesBundle(ctx, e.person, "", nil, false); err == nil {
+		t.Error("a file without rules is accepted")
+	}
+	if res, err := e.svc.ImportTargetsBundle(ctx, e.person, "", []pam.TargetInput{}, false); err != nil || len(res.Created)+len(res.Updated) != 0 {
+		t.Errorf("targets: %+v %v", res, err)
+	}
+	if _, err := e.svc.ImportTargetsBundle(ctx, e.person, "", nil, false); err == nil {
+		t.Error("a file without targets is accepted")
+	}
+	if targets, err := e.svc.ListTargets(ctx); err != nil || len(targets) != 1 {
+		t.Errorf("%d targets left, %v", len(targets), err)
+	}
+}

@@ -515,11 +515,11 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		wait := time.Until(expTime)
 		if wait <= 0 {
-			go terminate(pam.SessionExpired, "system:timer", "JIT RDP grant expired")
+			go terminate(pam.SessionExpired, "system:timer", pam.ReasonTimeEnded)
 			return
 		}
 		expiryTimer = time.AfterFunc(wait, func() {
-			terminate(pam.SessionExpired, "system:timer", "JIT RDP grant expired automatically")
+			terminate(pam.SessionExpired, "system:timer", pam.ReasonTimeEnded)
 		})
 	}
 	defer func() {

@@ -27,6 +27,7 @@ import (
 	"github.com/jusso-dev/sliprail/internal/config"
 	"github.com/jusso-dev/sliprail/internal/pam"
 	"github.com/jusso-dev/sliprail/internal/sshproxy"
+	"github.com/jusso-dev/sliprail/internal/store"
 )
 
 type cliSession struct {
@@ -165,7 +166,7 @@ func runCLIWithIO(args []string, streams cliIO) int {
 }
 
 func printCLIUsage(w io.Writer) {
-	fmt.Fprintln(w, `Sliprail Operator CLI - Teleport-style terminal JIT workflow
+	fmt.Fprintln(w, `Sliprail command line: ask for access, approve it, and connect
 
 Usage:
   sliprail cli login    --server <url> --email <email> [--password-env VAR | --demo] [--totp 123456]
@@ -611,7 +612,7 @@ func runCLILogin(args []string, streams cliIO) int {
 		})
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Signed in to %s as %s (%s)\nSession stored securely (0600) at %s\n", server, out.User.Email, out.User.Role, path)
+	fmt.Fprintf(streams.Out, "Signed in to %s as %s (%s)\nOnly you can read the saved sign-in: %s\n", server, out.User.Email, out.User.Role, path)
 	return 0
 }
 
@@ -812,15 +813,11 @@ func runCLIRequests(args []string, streams cliIO) int {
 	tw := tabwriter.NewWriter(streams.Out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSTATUS\tTARGET\tREQUESTER\tMINS\tEXPIRES\tTICKET")
 	for _, r := range out.Requests {
-		exp := r.ExpiresAt
-		if exp == "" {
-			exp = "-"
-		}
 		ticket := r.TicketRef
 		if ticket == "" {
 			ticket = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", r.ID, r.Status, r.TargetName, r.RequesterEmail, r.DurationMinutes, exp, ticket)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", r.ID, r.Status, r.TargetName, r.RequesterEmail, r.DurationMinutes, when(r.ExpiresAt), ticket)
 	}
 	_ = tw.Flush()
 	return 0
@@ -884,7 +881,7 @@ func runCLIRequest(args []string, streams cliIO) int {
 
 	if *wait && req.Status == pam.RequestPending {
 		if !*jsonOut {
-			fmt.Fprintf(streams.Err, "Request %s submitted for %s; waiting for approval...\n", req.ID, req.TargetName)
+			fmt.Fprintf(streams.Err, "Asked for access to %[2]s (request %[1]s). Waiting for approval...\n", req.ID, req.TargetName)
 		}
 		interval := time.Duration(*pollIntervalMS) * time.Millisecond
 		if interval < 20*time.Millisecond {
@@ -897,7 +894,7 @@ func runCLIRequest(args []string, streams cliIO) int {
 				Request pam.AccessRequest `json:"request"`
 			}
 			if _, _, pErr := cliDoJSON(sess.Server, sess.Cookie, http.MethodGet, "/api/v1/requests/"+url.PathEscape(req.ID), nil, &pollOut); pErr != nil {
-				fmt.Fprintf(streams.Err, "poll request failed: %v\n", pErr)
+				fmt.Fprintf(streams.Err, "the request could not be checked: %v\n", pErr)
 				return 1
 			}
 			req = pollOut.Request
@@ -912,7 +909,7 @@ func runCLIRequest(args []string, streams cliIO) int {
 	} else {
 		fmt.Fprintf(streams.Out, "Request ID: %s\nTarget:     %s\nStatus:     %s\nDuration:   %d min\n", req.ID, req.TargetName, req.Status, req.DurationMinutes)
 		if req.ExpiresAt != "" {
-			fmt.Fprintf(streams.Out, "Expires At: %s\n", req.ExpiresAt)
+			fmt.Fprintf(streams.Out, "Ends at:    %s\n", when(req.ExpiresAt))
 		}
 		if req.Status == pam.RequestApproved {
 			fmt.Fprintf(streams.Out, "Next step:  sliprail cli ssh --grant %s\n", req.ID)
@@ -988,7 +985,7 @@ func runCLISSH(args []string, streams cliIO) int {
 	}
 	path := fmt.Sprintf("/api/v1/requests/%s/ssh-bastion-ticket", url.PathEscape(strings.TrimSpace(*grantID)))
 	if _, _, err := cliDoJSON(sess.Server, sess.Cookie, http.MethodPost, path, nil, &out); err != nil {
-		fmt.Fprintf(streams.Err, "mint bastion ticket failed: %v\n", err)
+		fmt.Fprintf(streams.Err, "you cannot connect: %v\n", err)
 		return 1
 	}
 	if *jsonOut {
@@ -996,11 +993,11 @@ func runCLISSH(args []string, streams cliIO) int {
 		return 0
 	}
 	if *printOnly {
-		fmt.Fprintf(streams.Out, "Target:      %s\nExpires At:  %s\nHost Key FP: %s\nCommand:     %s\n", out.Ticket.TargetName, out.Ticket.ExpiresAt, out.Ticket.HostFingerprint, out.Ticket.SSHCommand)
+		fmt.Fprintf(streams.Out, "Target:      %s\nWorks until: %s\nHost key:    %s\nCommand:     %s\n", out.Ticket.TargetName, when(out.Ticket.ExpiresAt), out.Ticket.HostFingerprint, out.Ticket.SSHCommand)
 		return 0
 	}
 
-	fmt.Fprintf(streams.Err, "Connecting via Sliprail native SSH bastion to %s (Host Key %s)...\n", out.Ticket.TargetName, out.Ticket.HostFingerprint)
+	fmt.Fprintf(streams.Err, "Connecting to %s through Sliprail (host key %s)\n", out.Ticket.TargetName, out.Ticket.HostFingerprint)
 	hostKey, forget, err := pinHostKey(out.Ticket)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "ssh error: %v\n", err)
@@ -1063,7 +1060,7 @@ func runCLISessions(args []string, streams cliIO) int {
 	tw := tabwriter.NewWriter(streams.Out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSTATUS\tTARGET\tUSER\tPROTOCOL\tSTARTED")
 	for _, s := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Status, s.TargetName, s.UserEmail, s.Protocol, s.StartedAt)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Status, s.TargetName, s.UserEmail, s.Protocol, when(s.StartedAt))
 	}
 	_ = tw.Flush()
 	return 0
@@ -1100,7 +1097,7 @@ func runCLIKill(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Terminated session %s (%s on %s)\n", out.Session.ID, out.Session.UserEmail, out.Session.TargetName)
+	fmt.Fprintf(streams.Out, "Ended session %s (%s on %s)\n", out.Session.ID, out.Session.UserEmail, out.Session.TargetName)
 	return 0
 }
 
@@ -1158,7 +1155,7 @@ func runCLIBreakGlass(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "BREAK-GLASS ACTIVE: %s on %s (expires %s)\nNext step: sliprail cli ssh --grant %s\n", out.Request.ID, out.Request.TargetName, out.Request.ExpiresAt, out.Request.ID)
+	fmt.Fprintf(streams.Out, "You have emergency access to %s until %s (request %s). Someone else will review it.\nNext step: sliprail cli ssh --grant %s\n", out.Request.TargetName, when(out.Request.ExpiresAt), out.Request.ID, out.Request.ID)
 	return 0
 }
 
@@ -1198,7 +1195,7 @@ func runCLIExtend(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Extended grant %s (new expiry: %s, live sessions extended: %d)\n", out.Request.ID, out.Request.ExpiresAt, out.SessionsExtended)
+	fmt.Fprintf(streams.Out, "Access %s now lasts until %s.%s\n", out.Request.ID, when(out.Request.ExpiresAt), openSessions(out.SessionsExtended, "The open session can go on until then.", "The %d open sessions can go on until then."))
 	return 0
 }
 
@@ -1236,7 +1233,7 @@ func runCLIRevoke(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Revoked grant %s (live sessions killed: %d)\n", out.Request.ID, out.SessionsKilled)
+	fmt.Fprintf(streams.Out, "Access %s has ended.%s\n", out.Request.ID, openSessions(out.SessionsKilled, "Its open session was ended too.", "Its %d open sessions were ended too."))
 	return 0
 }
 
@@ -1266,7 +1263,7 @@ func runCLIPosture(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(rep)
 	} else {
 		fmt.Fprintf(streams.Out, "Server checks for %s\n", sess.Server)
-		fmt.Fprintf(streams.Out, "Organisation: %s | Residency: %s\n\n", rep.Organisation, rep.DataResidency)
+		fmt.Fprintf(streams.Out, "Organisation: %s | Data location: %s\n\n", rep.Organisation, rep.DataResidency)
 		for _, chk := range rep.Checks {
 			badge := "[PASS]"
 			if chk.Status == "warn" {
@@ -1291,7 +1288,7 @@ func runCLIPosture(args []string, streams cliIO) int {
 func runCLICheckpoint(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli checkpoint", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
-	outPath := fs.String("out", "", "Write signed WORM checkpoint JSON receipt to file (0600); prints to stdout if omitted")
+	outPath := fs.String("out", "", "File for the checkpoint, which only you can read. Without it, the checkpoint is printed")
 	sessionFile := fs.String("session-file", "", "Override local session file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1317,7 +1314,7 @@ func runCLICheckpoint(args []string, streams cliIO) int {
 			fmt.Fprintf(streams.Err, "checkpoint write error: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Saved WORM audit checkpoint (seq %d..%d, head=%s) to %s\n", cp.FirstSeq, cp.LastSeq, cp.HeadHash[:min(12, len(cp.HeadHash))], p)
+		fmt.Fprintf(streams.Out, "Saved a checkpoint of the audit log (events %d to %d, latest hash %s) to %s\n", cp.FirstSeq, cp.LastSeq, cp.HeadHash[:min(12, len(cp.HeadHash))], p)
 		return 0
 	}
 	_, _ = streams.Out.Write(encoded)
@@ -1364,7 +1361,7 @@ func runCLIArchive(args []string, streams cliIO) int {
 		fmt.Fprintf(streams.Err, "archive write error: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(streams.Out, "Saved signed audit archive (%d bytes) to %s\n", len(raw), dest)
+	fmt.Fprintf(streams.Out, "Saved the signed archive of the audit log (%d bytes) to %s\n", len(raw), dest)
 	return 0
 }
 
@@ -1406,7 +1403,7 @@ func runCLIHealthCheck(args []string, streams cliIO) int {
 			fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%dms\t%s\n", r.TargetName, r.Hostname, r.Port, st, r.LatencyMS, r.Summary)
 		}
 		_ = tw.Flush()
-		fmt.Fprintf(streams.Out, "\nFleet SSH Health: %d/%d passed, %d failed, %d host-key drift, %d skipped (maintenance)\n",
+		fmt.Fprintf(streams.Out, "\n%d of %d targets answer, %d do not, %d have another host key, %d are paused\n",
 			rep.Passed, rep.Checked, rep.Failed, rep.HostKeyDrift, rep.SkippedDisabled)
 	}
 	if rep.Failed > 0 || rep.HostKeyDrift > 0 {
@@ -1443,7 +1440,7 @@ func runCLIVerifyRecordings(args []string, streams cliIO) int {
 		if !rep.AllIntact {
 			status = "INTEGRITY_ALERT"
 		}
-		fmt.Fprintf(streams.Out, "%s: verified=%d pruned=%d missing=%d corrupted=%d (total_with_digest=%d)\n",
+		fmt.Fprintf(streams.Out, "%s: %d recordings are unchanged, %d were deleted by retention, %d are missing, %d were changed (%d in all)\n",
 			status, rep.Verified, rep.Pruned, rep.Missing, rep.Corrupted, rep.TotalWithDigest)
 		for _, f := range rep.Findings {
 			fmt.Fprintf(streams.Out, "  [%s] session=%s target=%s user=%s: %s\n",
@@ -1502,7 +1499,7 @@ func runCLIUnlock(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Unlocked account %s (%s)\n", out.User.Email, out.User.ID)
+	fmt.Fprintf(streams.Out, "%s can sign in again (%s)\n", out.User.Email, out.User.ID)
 	return 0
 }
 
@@ -1571,7 +1568,7 @@ func runCLIAudit(args []string, streams cliIO) int {
 			actorEmail = "system"
 		}
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			ev.Seq, ev.Timestamp, strings.ToUpper(ev.Severity), ev.Action, ev.Outcome, actorEmail, target)
+			ev.Seq, whenExactly(ev.Timestamp), strings.ToUpper(ev.Severity), ev.Action, ev.Outcome, actorEmail, target)
 	}
 	_ = tw.Flush()
 	return 0
@@ -1600,7 +1597,7 @@ func runCLIKRL(args []string, streams cliIO) int {
 			fmt.Fprintf(streams.Err, "krl write error: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Saved OpenSSH KRL spec (%s revoked serial(s)) to %s\n", hdrs.Get("X-Sliprail-Revoked-Count"), p)
+		fmt.Fprintf(streams.Out, "Saved the list of %s revoked certificate(s) to %s\n", hdrs.Get("X-Sliprail-Revoked-Count"), p)
 		return 0
 	}
 	_, _ = streams.Out.Write(raw)
@@ -1638,7 +1635,7 @@ func runCLIRevokeCert(args []string, streams cliIO) int {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Revoked SSH User CA certificate serial #%d (included in OpenSSH KRL feed)\n", *serial)
+	fmt.Fprintf(streams.Out, "Certificate %d is revoked. Update the list on each target as the deployment guide says under Replace SSH keys with short-lived certificates\n", *serial)
 	return 0
 }
 
@@ -1682,7 +1679,7 @@ func runCLICommands(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli commands", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
 	sessionID := fs.String("session", "", "Recorded session UUID")
-	flaggedOnly := fs.Bool("flagged", false, "Show or export only guardrail-flagged commands")
+	flaggedOnly := fs.Bool("flagged", false, "Show or export only commands that raised an alert")
 	csvOut := fs.Bool("csv", false, "Fetch formula-injection-safe CSV from /commands/export")
 	outPath := fs.String("out", "", "Optional output file path (0600) when used with --csv")
 	sessionFile := fs.String("session-file", "", "Override local session file path")
@@ -1744,7 +1741,7 @@ func runCLICommands(args []string, streams cliIO) int {
 		return 0
 	}
 	if len(cmds) == 0 {
-		fmt.Fprintln(streams.Out, "No audited commands found for this session.")
+		fmt.Fprintln(streams.Out, "This session has no commands.")
 		return 0
 	}
 	tw := tabwriter.NewWriter(streams.Out, 0, 4, 2, ' ', 0)
@@ -1817,7 +1814,7 @@ func runCLICompliance(args []string, streams cliIO) int {
 				fmt.Fprintf(streams.Err, "compliance write error: %v\n", err)
 				return 1
 			}
-			fmt.Fprintf(streams.Out, "Saved compliance evidence pack (%s, %d bytes) to %s\n", strings.ToUpper(fmtMode), len(raw), p)
+			fmt.Fprintf(streams.Out, "Saved the evidence report (%s, %d bytes) to %s\n", strings.ToUpper(fmtMode), len(raw), p)
 			return 0
 		}
 		_, _ = streams.Out.Write(raw)
@@ -1865,7 +1862,7 @@ func runCLICompliance(args []string, streams cliIO) int {
 			fmt.Fprintf(streams.Err, "compliance write error: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Saved compliance summary (%d bytes) to %s\n", buf.Len(), p)
+		fmt.Fprintf(streams.Out, "Saved the summary of the evidence report (%d bytes) to %s\n", buf.Len(), p)
 		return 0
 	}
 	_, _ = streams.Out.Write(buf.Bytes())
@@ -1906,10 +1903,10 @@ func runCLIFreeze(args []string, streams cliIO) int {
 			return 0
 		}
 		if out.Freeze.Frozen {
-			fmt.Fprintf(streams.Out, "EMERGENCY FREEZE ACTIVE (by=%s at=%s block_break_glass=%t)\nReason: %s\n",
-				out.Freeze.ActivatedBy, out.Freeze.ActivatedAt, out.Freeze.BlockBreakGlass, out.Freeze.Reason)
+			fmt.Fprintf(streams.Out, "All access is FROZEN, by %s since %s (emergency access blocked too: %t)\nReason: %s\n",
+				out.Freeze.ActivatedBy, when(out.Freeze.ActivatedAt), out.Freeze.BlockBreakGlass, out.Freeze.Reason)
 		} else {
-			fmt.Fprintln(streams.Out, "System Status: NORMAL (emergency freeze is not active)")
+			fmt.Fprintln(streams.Out, "Access is not frozen.")
 		}
 		return 0
 
@@ -1925,7 +1922,7 @@ func runCLIFreeze(args []string, streams cliIO) int {
 			return 2
 		}
 		if strings.TrimSpace(*reason) == "" {
-			fmt.Fprintln(streams.Err, "--reason is required when activating emergency freeze")
+			fmt.Fprintln(streams.Err, "--reason is required to freeze access")
 			return 2
 		}
 		sess, _, err := loadCLISession(*sessionFile)
@@ -1950,8 +1947,12 @@ func runCLIFreeze(args []string, streams cliIO) int {
 			_ = json.NewEncoder(streams.Out).Encode(out)
 			return 0
 		}
-		fmt.Fprintf(streams.Out, "Activated emergency freeze (sessions_killed=%d block_break_glass=%t)\nReason: %s\n",
-			out.SessionsKilled, out.Freeze.BlockBreakGlass, out.Freeze.Reason)
+		emergency := "Emergency access still works."
+		if out.Freeze.BlockBreakGlass {
+			emergency = "Emergency access is blocked too."
+		}
+		fmt.Fprintf(streams.Out, "All access is frozen. %s%s\nReason: %s\n",
+			emergency, openSessions(out.SessionsKilled, "One open session was ended.", "%d open sessions were ended."), out.Freeze.Reason)
 		return 0
 
 	case "lift":
@@ -1979,7 +1980,7 @@ func runCLIFreeze(args []string, streams cliIO) int {
 			_ = json.NewEncoder(streams.Out).Encode(out)
 			return 0
 		}
-		fmt.Fprintln(streams.Out, "Emergency freeze lifted; normal JIT access workflows restored.")
+		fmt.Fprintln(streams.Out, "The freeze is lifted. People can ask for access and connect again.")
 		return 0
 
 	default:
@@ -2011,7 +2012,7 @@ func runCLITargetsExport(args []string, streams cliIO) int {
 			fmt.Fprintf(streams.Err, "write targets bundle: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Saved GitOps targets bundle (%d bytes) to %s\n", len(raw), p)
+		fmt.Fprintf(streams.Out, "Saved the targets (%d bytes) to %s\n", len(raw), p)
 		return 0
 	}
 	_, _ = streams.Out.Write(raw)
@@ -2066,20 +2067,20 @@ func runCLITargetsImport(args []string, streams cliIO) int {
 		Result pam.TargetImportResult `json:"result"`
 	}
 	if _, _, err := cliDoJSON(sess.Server, sess.Cookie, http.MethodPost, endpoint, payload, &out); err != nil {
-		fmt.Fprintf(streams.Err, "import targets failed: %v\n", err)
+		fmt.Fprintf(streams.Err, "the targets were not imported: %v\n", err)
 		return 1
 	}
 	if *jsonOut {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	mode := "Applied"
+	mode := "Imported"
 	if out.Result.DryRun {
-		mode = "Dry-run preview"
+		mode = "Preview, nothing has changed yet"
 	}
 	unchanged := len(out.Result.Updated) - len(out.Result.Changes)
-	fmt.Fprintf(streams.Out, "%s: created=%d updated=%d unchanged=%d (total=%d)\n",
-		mode, len(out.Result.Created), len(out.Result.Changes), unchanged, len(out.Result.Created)+len(out.Result.Updated))
+	fmt.Fprintf(streams.Out, "%s: %d new, %d changed, %d the same\n",
+		mode, len(out.Result.Created), len(out.Result.Changes), unchanged)
 	for _, name := range out.Result.Created {
 		fmt.Fprintf(streams.Out, "\n%s (new)\n", pam.PrintableCommand(name))
 	}
@@ -2144,7 +2145,7 @@ func runCLIPoliciesExport(args []string, streams cliIO) int {
 			fmt.Fprintf(streams.Err, "write policies bundle: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Saved GitOps command policies bundle (%d bytes) to %s\n", len(raw), p)
+		fmt.Fprintf(streams.Out, "Saved the command rules (%d bytes) to %s\n", len(raw), p)
 		return 0
 	}
 	_, _ = streams.Out.Write(raw)
@@ -2156,7 +2157,7 @@ func runCLIPoliciesImport(args []string, streams cliIO) int {
 	fs.SetOutput(streams.Err)
 	sessionFile := fs.String("session-file", "", "Session file path")
 	filePath := fs.String("file", "", "Path to GitOps command policies JSON bundle")
-	dryRun := fs.Bool("dry-run", false, "Validate and preview guardrail changes without mutating policies")
+	dryRun := fs.Bool("dry-run", false, "Show what would change, without changing it")
 	jsonOut := fs.Bool("json", false, "Emit raw JSON output")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -2199,19 +2200,19 @@ func runCLIPoliciesImport(args []string, streams cliIO) int {
 		Result pam.CommandPolicyImportResult `json:"result"`
 	}
 	if _, _, err := cliDoJSON(sess.Server, sess.Cookie, http.MethodPost, endpoint, payload, &out); err != nil {
-		fmt.Fprintf(streams.Err, "import command policies failed: %v\n", err)
+		fmt.Fprintf(streams.Err, "the command rules were not imported: %v\n", err)
 		return 1
 	}
 	if *jsonOut {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	mode := "Applied"
+	mode := "Imported"
 	if out.Result.DryRun {
-		mode = "Dry-run preview"
+		mode = "Preview, nothing has changed yet"
 	}
-	fmt.Fprintf(streams.Out, "%s: created=%d updated=%d (total=%d)\n",
-		mode, len(out.Result.Created), len(out.Result.Updated), len(out.Result.Created)+len(out.Result.Updated))
+	fmt.Fprintf(streams.Out, "%s: %d new, %d that were there already\n",
+		mode, len(out.Result.Created), len(out.Result.Updated))
 	return 0
 }
 
@@ -2219,14 +2220,14 @@ func runCLIPolicyTest(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli policy-test", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
 	sessionFile := fs.String("session-file", "", "Session file path")
-	cmd := fs.String("cmd", "", "Sample shell command to evaluate against active and built-in guardrails")
+	cmd := fs.String("cmd", "", "Command to try against your rules and the built-in ones")
 	tier := fs.Int("tier", 0, "Simulated target EAM tier (0, 1, or 2)")
 	draftName := fs.String("draft-name", "", "Optional unsaved draft rule name")
 	draftPattern := fs.String("draft-pattern", "", "Optional unsaved draft RE2 regex pattern to test alongside saved rules")
 	draftAction := fs.String("draft-action", "kill", "Optional draft rule action (alert or kill)")
 	draftReason := fs.String("draft-reason", "", "Optional draft rule audit reason")
 	draftTier := fs.Int("draft-tier", -1, "Optional draft rule max_eam_tier (0, 1, or 2; defaults to --tier)")
-	failOnMatch := fs.Bool("fail-on-match", false, "Exit with code 3 when any guardrail rule matches (for CI checks)")
+	failOnMatch := fs.Bool("fail-on-match", false, "Exit with code 3 if a rule matches")
 	jsonOut := fs.Bool("json", false, "Emit raw JSON output")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -2278,15 +2279,15 @@ func runCLIPolicyTest(args []string, streams cliIO) int {
 	if *jsonOut {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 	} else {
-		verdict := "ALLOW (no guardrails triggered)"
+		verdict := "allowed, no rule matches"
 		switch sim.EffectiveAction {
 		case "kill":
-			verdict = "AUTO-KILL (blocked before execution)"
+			verdict = "blocked before it runs, and the session ends"
 		case "alert":
 			verdict = "ALERT (logged and flagged)"
 		}
 		fmt.Fprintf(streams.Out, "Verdict: %s\n", verdict)
-		fmt.Fprintf(streams.Out, "Target EAM Tier: %d | Evaluated %d custom + %d built-in rule(s)\n",
+		fmt.Fprintf(streams.Out, "For a Tier %d target, with %d rule(s) of your own and %d built-in\n",
 			sim.TargetEAMTier, sim.CustomCount, sim.BuiltinCount)
 		if len(sim.Matches) > 0 {
 			tw := tabwriter.NewWriter(streams.Out, 0, 4, 2, ' ', 0)
@@ -2378,12 +2379,8 @@ func runCLIUsers(args []string, streams cliIO) int {
 		} else if u.Locked {
 			st = "locked"
 		}
-		lastLogin := u.LastLoginAt
-		if lastLogin == "" {
-			lastLogin = "-"
-		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-			u.Email, u.Role, u.AuthProvider, mfa, st, u.ActiveAuthSessions, lastLogin, u.ID)
+			u.Email, u.Role, u.AuthProvider, mfa, st, u.ActiveAuthSessions, when(u.LastLoginAt), u.ID)
 	}
 	_ = tw.Flush()
 	return 0
@@ -2448,9 +2445,9 @@ func runCLITargetMaintenance(args []string, streams cliIO) int {
 		return 0
 	}
 	if *pause {
-		fmt.Fprintf(streams.Out, "Target %s placed in maintenance mode (sessions_killed=%d)\n", out.Target.Name, out.SessionsKilled)
+		fmt.Fprintf(streams.Out, "%s is paused.%s\n", out.Target.Name, openSessions(out.SessionsKilled, "One open session was ended.", "%d open sessions were ended."))
 	} else {
-		fmt.Fprintf(streams.Out, "Target %s resumed to active service\n", out.Target.Name)
+		fmt.Fprintf(streams.Out, "%s is open again\n", out.Target.Name)
 	}
 	return 0
 }
@@ -2528,14 +2525,14 @@ func runCLIAuditExport(args []string, streams cliIO) int {
 		if count == "" {
 			count = strconv.Itoa(*limit)
 		}
-		fmt.Fprintf(streams.Err, "warning: audit export truncated at %s events; narrow --since/--until or paginate with --offset\n", count)
+		fmt.Fprintf(streams.Err, "warning: only the first %s events are in the file. Use --since and --until, or go on with --offset\n", count)
 	}
 	if dest := strings.TrimSpace(*outPath); dest != "" {
 		if err := writePrivateOutputFile(dest, raw); err != nil {
 			fmt.Fprintf(streams.Err, "audit-export write error: %v\n", err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Saved %s audit export (%d bytes) to %s\n", strings.ToUpper(fmtVal), len(raw), dest)
+		fmt.Fprintf(streams.Out, "Saved the audit log as %s (%d bytes) to %s\n", strings.ToUpper(fmtVal), len(raw), dest)
 		return 0
 	}
 	_, _ = streams.Out.Write(raw)
@@ -2572,7 +2569,7 @@ func runCLIEvidence(args []string, streams cliIO) int {
 		fmt.Fprintf(streams.Err, "evidence write error: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(streams.Out, "Saved forensic session evidence bundle (%d bytes) to %s\n", len(raw), dest)
+	fmt.Fprintf(streams.Out, "Saved the evidence bundle (%d bytes) to %s\n", len(raw), dest)
 	return 0
 }
 
@@ -2615,7 +2612,7 @@ func runCLITokens(args []string, streams cliIO) int {
 		return 0
 	}
 	if len(filtered) == 0 {
-		fmt.Fprintln(streams.Out, "No automation API tokens found.")
+		fmt.Fprintln(streams.Out, "There are no API tokens.")
 		return 0
 	}
 	tw := tabwriter.NewWriter(streams.Out, 0, 4, 2, ' ', 0)
@@ -2628,7 +2625,7 @@ func runCLITokens(args []string, streams cliIO) int {
 			status = "expired"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s...\t%s\t%s\t%s\t%s\n",
-			tok.ID, tok.Name, tok.Prefix, strings.Join(tok.Scopes, ","), status, tok.ExpiresAt, tok.CreatedByEmail)
+			tok.ID, tok.Name, tok.Prefix, strings.Join(tok.Scopes, ","), status, when(tok.ExpiresAt), tok.CreatedByEmail)
 	}
 	_ = tw.Flush()
 	return 0
@@ -2696,19 +2693,19 @@ func runCLITokenCreate(args []string, streams cliIO) int {
 			})
 			return 0
 		}
-		fmt.Fprintf(streams.Out, "Issued automation token %q (id=%s, prefix=%s..., expires=%s)\n",
-			out.Token.Name, out.Token.ID, out.Token.Prefix, out.Token.ExpiresAt)
-		fmt.Fprintf(streams.Out, "Saved one-time bearer secret (mode 0600) to %s\n", dest)
+		fmt.Fprintf(streams.Out, "Created the API token %q (ID %s, starts with %s, works until %s)\n",
+			out.Token.Name, out.Token.ID, out.Token.Prefix, when(out.Token.ExpiresAt))
+		fmt.Fprintf(streams.Out, "Saved the token to %s, which only you can read. Sliprail cannot show it again.\n", dest)
 		return 0
 	}
 	if *jsonOut {
 		_ = json.NewEncoder(streams.Out).Encode(out)
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Issued automation token %q (id=%s, expires=%s)\n", out.Token.Name, out.Token.ID, out.Token.ExpiresAt)
-	fmt.Fprintf(streams.Out, "Scopes:       %s\n", strings.Join(out.Token.Scopes, ", "))
-	fmt.Fprintf(streams.Out, "Bearer token: %s\n", out.BearerToken)
-	fmt.Fprintln(streams.Out, "Store this secret immediately; Sliprail stores only its SHA-256 hash and cannot display it again.")
+	fmt.Fprintf(streams.Out, "Created the API token %q (ID %s, works until %s)\n", out.Token.Name, out.Token.ID, when(out.Token.ExpiresAt))
+	fmt.Fprintf(streams.Out, "Can read:     %s\n", strings.Join(out.Token.Scopes, ", "))
+	fmt.Fprintf(streams.Out, "Token:        %s\n", out.BearerToken)
+	fmt.Fprintln(streams.Out, "Save it now. Sliprail keeps only a hash of it, and cannot show it again.")
 	return 0
 }
 
@@ -2775,7 +2772,7 @@ func runCLITokenRevoke(args []string, streams cliIO) int {
 		})
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Revoked automation token %q (id=%s)\n", tokenLabel, tokenID)
+	fmt.Fprintf(streams.Out, "The API token %q (ID %s) no longer works\n", tokenLabel, tokenID)
 	return 0
 }
 
@@ -2826,7 +2823,7 @@ func runCLICredentials(args []string, streams cliIO) int {
 		return 0
 	}
 	if len(filtered) == 0 {
-		fmt.Fprintln(streams.Out, "No vaulted credentials match the selected filters.")
+		fmt.Fprintln(streams.Out, "No stored credentials match.")
 		return 0
 	}
 	tw := tabwriter.NewWriter(streams.Out, 0, 4, 2, ' ', 0)
@@ -2841,10 +2838,10 @@ func runCLICredentials(args []string, streams cliIO) int {
 			ref = c.ExternalRef
 		}
 		if ref == "" {
-			ref = "AES-256-GCM sealed"
+			ref = "-"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-			c.Name, c.Provider, c.Kind, userLabel, c.TargetsUsingCount, c.RotatedAt, ref)
+			c.Name, c.Provider, c.Kind, userLabel, c.TargetsUsingCount, when(c.RotatedAt), ref)
 	}
 	_ = tw.Flush()
 	return 0
@@ -2874,7 +2871,7 @@ func runCLISSHCA(args []string, streams cliIO) int {
 	ca := out.SSHCA
 	if dest := strings.TrimSpace(*outPath); dest != "" {
 		if !ca.Initialised || strings.TrimSpace(ca.PublicKey) == "" {
-			fmt.Fprintln(streams.Err, "ssh-ca error: Ephemeral OpenSSH User CA is not initialised yet")
+			fmt.Fprintln(streams.Err, "SSH certificates are off. Turn them on in the console, under Credentials > SSH certificates")
 			return 1
 		}
 		if err := writePrivateOutputFile(dest, []byte(strings.TrimSpace(ca.PublicKey)+"\n")); err != nil {
@@ -2885,7 +2882,7 @@ func runCLISSHCA(args []string, streams cliIO) int {
 			_ = json.NewEncoder(streams.Out).Encode(map[string]any{"ssh_ca": ca, "saved_path": dest})
 			return 0
 		}
-		fmt.Fprintf(streams.Out, "Saved SSH User CA public key (%s) to %s\n", ca.Fingerprint, dest)
+		fmt.Fprintf(streams.Out, "Saved the public key for SSH certificates (%s) to %s\n", ca.Fingerprint, dest)
 		return 0
 	}
 	if *jsonOut {
@@ -2893,12 +2890,12 @@ func runCLISSHCA(args []string, streams cliIO) int {
 		return 0
 	}
 	if !ca.Initialised {
-		fmt.Fprintln(streams.Out, "Ephemeral OpenSSH User CA: not initialised")
+		fmt.Fprintln(streams.Out, "SSH certificates are off")
 		return 0
 	}
-	fmt.Fprintf(streams.Out, "Ephemeral OpenSSH User CA: ACTIVE (%s)\n", ca.Algorithm)
+	fmt.Fprintf(streams.Out, "SSH certificates are on (%s)\n", ca.Algorithm)
 	fmt.Fprintf(streams.Out, "Fingerprint:   %s\n", ca.Fingerprint)
-	fmt.Fprintf(streams.Out, "Certs Issued:  %d\n", ca.CertsIssued)
+	fmt.Fprintf(streams.Out, "Issued so far: %d\n", ca.CertsIssued)
 	if ca.SSHDConfigSnippet != "" {
 		fmt.Fprintf(streams.Out, "sshd_config:   %s\n", ca.SSHDConfigSnippet)
 	}
@@ -2942,14 +2939,14 @@ func runCLICSVLedgerExport(cmdName, endpoint, label string, args []string, strea
 		if count == "" {
 			count = "limit"
 		}
-		fmt.Fprintf(streams.Err, "warning: %s CSV export truncated at %s rows; filter by --status or export from database backup for complete history\n", label, count)
+		fmt.Fprintf(streams.Err, "warning: the %s file has only the first %s rows. Filter with --status to get the rest\n", label, count)
 	}
 	if dest := strings.TrimSpace(*outPath); dest != "" {
 		if err := writePrivateOutputFile(dest, raw); err != nil {
 			fmt.Fprintf(streams.Err, "%s-export write error: %v\n", label, err)
 			return 1
 		}
-		fmt.Fprintf(streams.Out, "Exported %s CSV (%d bytes) to %s\n", label, len(raw), dest)
+		fmt.Fprintf(streams.Out, "Saved the %s as CSV (%d bytes) to %s\n", label, len(raw), dest)
 		return 0
 	}
 	_, _ = streams.Out.Write(raw)
@@ -3068,4 +3065,29 @@ compdef _sliprail sliprail
 		fmt.Fprintf(streams.Err, "unsupported shell %q (expected bash or zsh)\n", args[0])
 		return 2
 	}
+}
+
+// when shows a time in the time zone of this computer. JSON output keeps UTC.
+func when(timestamp string) string { return localTime(timestamp, "2 Jan 2006 15:04 MST") }
+
+// whenExactly does the same with seconds.
+func whenExactly(timestamp string) string { return localTime(timestamp, "2 Jan 2006 15:04:05 MST") }
+
+func localTime(timestamp, layout string) string {
+	t, err := store.ParseTime(timestamp)
+	if err != nil || t.IsZero() {
+		return cmp.Or(timestamp, "-")
+	}
+	return t.Local().Format(layout)
+}
+
+// openSessions adds what happened to open sessions, if there were any.
+func openSessions(count int, one, more string) string {
+	switch count {
+	case 0:
+		return ""
+	case 1:
+		return " " + one
+	}
+	return " " + fmt.Sprintf(more, count)
 }

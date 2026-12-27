@@ -78,8 +78,8 @@ func (s *Service) ImportCommandPoliciesBundle(
 	if actor == nil || actor.Role != auth.RoleAdmin {
 		return CommandPolicyImportResult{}, ErrForbidden
 	}
-	if len(items) == 0 {
-		return CommandPolicyImportResult{}, errors.New("at least one command policy entry is required for import")
+	if items == nil { // an empty list is what a server without rules exports, and an import never deletes a rule
+		return CommandPolicyImportResult{}, errors.New("there is no list of command rules in this file (policies)")
 	}
 	if len(items) > 200 {
 		return CommandPolicyImportResult{}, errors.New("declarative policy import cannot exceed 200 policies per request")

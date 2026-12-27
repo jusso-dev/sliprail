@@ -575,7 +575,11 @@ func runRotateVaultKey(args []string) int {
 		fmt.Fprintf(os.Stderr, "vault key rotation failed (rolled back): %v\n", err)
 		return 1
 	}
-	fmt.Printf("OK: re-encrypted %d local vaulted credential(s) atomically and recorded audit event.\n", count)
+	var recordings int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM pam_sessions WHERE recording_key != ''`).Scan(&recordings); err != nil {
+		fmt.Fprintf(os.Stderr, "count the recordings: %v\n", err)
+	}
+	fmt.Printf("OK: the new vault key now opens %d stored credential(s) and %d recording(s).\nSet SLIPRAIL_VAULT_KEY to the new key before you start the server.\n", count, recordings)
 	return 0
 }
 

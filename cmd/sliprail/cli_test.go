@@ -349,7 +349,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	cpFile := filepath.Join(tmpDir, "worm-checkpoint.json")
 	code, out, errOut = execCLI("checkpoint", "--out", cpFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved WORM audit checkpoint") {
+	if code != 0 || !strings.Contains(out, "Saved a checkpoint of the audit log") {
 		t.Fatalf("cli checkpoint failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	cpRaw, err := os.ReadFile(cpFile)
@@ -363,7 +363,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	archFile := filepath.Join(tmpDir, "audit-ledger.zip")
 	code, out, errOut = execCLI("archive", "--out", archFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved signed audit archive") {
+	if code != 0 || !strings.Contains(out, "Saved the signed archive of the audit log") {
 		t.Fatalf("cli archive failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	archRaw, err := os.ReadFile(archFile)
@@ -430,7 +430,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	krlFile := filepath.Join(tmpDir, "sliprail-krl.spec")
 	code, out, errOut = execCLI("krl", "--out", krlFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved OpenSSH KRL spec") {
+	if code != 0 || !strings.Contains(out, "Saved the list of") {
 		t.Fatalf("auditor cli krl failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	krlRaw, err := os.ReadFile(krlFile)
@@ -492,7 +492,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	compHTMLFile := filepath.Join(tmpDir, "e8-report.html")
 	code, out, errOut = execCLI("compliance", "--days", "30", "--format", "html", "--out", compHTMLFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved compliance evidence pack (HTML") {
+	if code != 0 || !strings.Contains(out, "Saved the evidence report (HTML") {
 		t.Fatalf("auditor cli compliance html failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if htmlRaw, err := os.ReadFile(compHTMLFile); err != nil || !strings.Contains(string(htmlRaw), "<!DOCTYPE html>") || !strings.Contains(string(htmlRaw), "Essential Eight") {
@@ -500,7 +500,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	compCSVFile := filepath.Join(tmpDir, "e8-controls.csv")
 	code, out, errOut = execCLI("compliance", "--days", "30", "--format", "csv", "--out", compCSVFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved compliance evidence pack (CSV") {
+	if code != 0 || !strings.Contains(out, "Saved the evidence report (CSV") {
 		t.Fatalf("auditor cli compliance csv failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if csvRaw, err := os.ReadFile(compCSVFile); err != nil || !strings.Contains(string(csvRaw), "organisation,generated_at_au,window_days,calculated_maturity_level,framework,control_id") || !strings.Contains(string(csvRaw), "ISM-1507") {
@@ -513,7 +513,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	// Verify `sliprail cli freeze` (status, RBAC refusal for operator, enable, status active, lift).
 	code, out, errOut = execCLI("freeze", "status", "--session-file", opSession)
-	if code != 0 || !strings.Contains(out, "NORMAL") {
+	if code != 0 || !strings.Contains(out, "Access is not frozen.") {
 		t.Fatalf("cli freeze status failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if code, _, _ := execCLI("freeze", "enable", "--reason", "Unauthorised operator attempt", "--session-file", opSession); code != 1 {
@@ -524,7 +524,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("admin cli freeze enable failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("freeze", "--session-file", admSession)
-	if code != 0 || !strings.Contains(out, "EMERGENCY FREEZE ACTIVE") {
+	if code != 0 || !strings.Contains(out, "All access is FROZEN") {
 		t.Fatalf("cli freeze active check failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("freeze", "lift", "--reason", "SOC drill concluded", "--session-file", admSession)
@@ -535,7 +535,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	// Verify `sliprail cli targets-export` and `sliprail cli targets-import` (--dry-run and live apply).
 	exportFile := filepath.Join(tmpDir, "targets-export.json")
 	code, out, errOut = execCLI("targets-export", "--out", exportFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved GitOps targets bundle") {
+	if code != 0 || !strings.Contains(out, "Saved the targets") {
 		t.Fatalf("auditor cli targets-export failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if raw, err := os.ReadFile(exportFile); err != nil || !strings.Contains(string(raw), "prod-syd-cli-host") {
@@ -551,7 +551,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("admin cli targets-import --dry-run failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("targets-import", "--file", importFile, "--session-file", admSession)
-	if code != 0 || !strings.Contains(out, "Applied: created=1 updated=0") {
+	if code != 0 || !strings.Contains(out, "Imported: 1 new, 0 ") {
 		t.Fatalf("admin cli targets-import apply failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 
@@ -559,7 +559,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut = execCLI("targets-import", "--file", importFile, "--dry-run", "--session-file", admSession)
-	if code != 0 || !strings.Contains(out, "created=0 updated=1 unchanged=0") || !strings.Contains(out, "  hostname: 10.20.0.50 -> 10.20.0.51\n") {
+	if code != 0 || !strings.Contains(out, "0 new, 1 changed, 0 the same") || !strings.Contains(out, "  hostname: 10.20.0.50 -> 10.20.0.51\n") {
 		t.Fatalf("the preview does not say what would change: code=%d out=%s err=%s", code, out, errOut)
 	}
 
@@ -574,12 +574,12 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("admin cli policies-import --dry-run failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("policies-import", "--file", polImportFile, "--session-file", admSession)
-	if code != 0 || !strings.Contains(out, "Applied: created=1 updated=0") {
+	if code != 0 || !strings.Contains(out, "Imported: 1 new, 0 ") {
 		t.Fatalf("admin cli policies-import apply failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	polExportFile := filepath.Join(tmpDir, "policies-export.json")
 	code, out, errOut = execCLI("policies-export", "--out", polExportFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved GitOps command policies bundle") {
+	if code != 0 || !strings.Contains(out, "Saved the command rules") {
 		t.Fatalf("auditor cli policies-export failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if raw, err := os.ReadFile(polExportFile); err != nil || !strings.Contains(string(raw), "gitops-block-mkfs") {
@@ -595,11 +595,11 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	// Verify `sliprail cli policy-test` against saved GitOps kill rule, built-in evasion rule, clean allow, draft rule, and --fail-on-match.
 	code, out, errOut = execCLI("policy-test", "--cmd", "uptime", "--tier", "0", "--fail-on-match", "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "ALLOW") {
+	if code != 0 || !strings.Contains(out, "allowed, no rule matches") {
 		t.Fatalf("expected benign command allowed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("policy-test", "--cmd", "mkfs.ext4 /dev/sdb", "--tier", "1", "--fail-on-match", "--session-file", audSession)
-	if code != 3 || !strings.Contains(out, "AUTO-KILL") || !strings.Contains(out, "gitops-block-mkfs") {
+	if code != 3 || !strings.Contains(out, "blocked before it runs") || !strings.Contains(out, "gitops-block-mkfs") {
 		t.Fatalf("expected custom kill guardrail exit code 3: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("policy-test", "--cmd", "c'a't /tmp/../etc/shadow", "--tier", "0", "--session-file", audSession, "--json")
@@ -607,7 +607,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected obfuscated built-in shadow read alerted in JSON mode: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("policy-test", "--cmd", "psql -c 'DROP DATABASE prod'", "--tier", "0", "--draft-name", "no-drop-db", "--draft-pattern", "(?i)\\bdrop\\s+database\\b", "--draft-action", "kill", "--session-file", admSession)
-	if code != 0 || !strings.Contains(out, "AUTO-KILL") || !strings.Contains(out, "no-drop-db") {
+	if code != 0 || !strings.Contains(out, "blocked before it runs") || !strings.Contains(out, "no-drop-db") {
 		t.Fatalf("expected draft kill rule simulation match: code=%d out=%s err=%s", code, out, errOut)
 	}
 
@@ -658,7 +658,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected operator target-maintenance refused (403), got code=%d", code)
 	}
 	code, out, errOut = execCLI("target-maintenance", "--target", "mel-gitops-cli-01", "--pause", "--kill-sessions", "--reason", "Kernel patching window", "--session-file", admSession)
-	if code != 0 || !strings.Contains(out, "placed in maintenance mode") {
+	if code != 0 || !strings.Contains(out, "is paused") {
 		t.Fatalf("admin cli target-maintenance --pause failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	code, out, errOut = execCLI("targets", "--status", "maintenance", "--session-file", admSession)
@@ -679,7 +679,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	jsonlOutFile := filepath.Join(tmpDir, "cli-audit-export.jsonl")
 	code, out, errOut = execCLI("audit-export", "--format", "jsonl", "--out", jsonlOutFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved JSONL audit export") {
+	if code != 0 || !strings.Contains(out, "Saved the audit log as JSONL") {
 		t.Fatalf("auditor cli audit-export jsonl failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if vCode := runVerifyAudit([]string{"--file", jsonlOutFile}); vCode != 0 {
@@ -703,7 +703,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	evZip := filepath.Join(tmpDir, "cli-evidence-bundle.zip")
 	code, out, errOut = execCLI("evidence", "--session", "cli-cmd-sess-1", "--out", evZip, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved forensic session evidence bundle") {
+	if code != 0 || !strings.Contains(out, "Saved the evidence bundle") {
 		t.Fatalf("auditor cli evidence failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	bundleRes := VerifyEvidenceBundleFile(evZip, nil)
@@ -723,7 +723,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	tokFile := filepath.Join(tmpDir, "siem-collector.token")
 	code, out, errOut = execCLI("token-create", "--name", "wedgetail-siem-collector", "--scopes", "audit:read,compliance:read", "--days", "30", "--out", tokFile, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved one-time bearer secret") {
+	if code != 0 || !strings.Contains(out, "which only you can read") {
 		t.Fatalf("auditor cli token-create --out failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	if strings.Contains(out, "slp_") && strings.Count(out, "slp_") > 1 {
@@ -759,7 +759,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	// Revoke by active token name and confirm immediate HTTP 401 rejection.
 	code, out, errOut = execCLI("token-revoke", "--id", "wedgetail-siem-collector", "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Revoked automation token") {
+	if code != 0 || !strings.Contains(out, "no longer works") {
 		t.Fatalf("auditor cli token-revoke by name failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	verifyReq2, _ := http.NewRequest(http.MethodGet, httpSrv.URL+"/api/v1/audit/verify", nil)
@@ -790,7 +790,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("init ssh ca for cli test: %v", caErr)
 	}
 	code, out, errOut = execCLI("ssh-ca", "--out", caOutPath, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved SSH User CA public key") {
+	if code != 0 || !strings.Contains(out, "Saved the public key for SSH certificates") {
 		t.Fatalf("auditor cli ssh-ca --out failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	caKeyBytes, caReadErr := os.ReadFile(caOutPath)
@@ -800,7 +800,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	sesCSVPath := filepath.Join(tmpDir, "sessions.csv")
 	code, out, errOut = execCLI("sessions-export", "--out", sesCSVPath, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Exported sessions CSV") {
+	if code != 0 || !strings.Contains(out, "Saved the sessions as CSV") {
 		t.Fatalf("auditor cli sessions-export failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	sesCSVBytes, _ := os.ReadFile(sesCSVPath)
@@ -810,7 +810,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 
 	reqCSVPath := filepath.Join(tmpDir, "requests.csv")
 	code, out, errOut = execCLI("requests-export", "--out", reqCSVPath, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Exported requests CSV") {
+	if code != 0 || !strings.Contains(out, "Saved the requests as CSV") {
 		t.Fatalf("auditor cli requests-export failed: code=%d out=%s err=%s", code, out, errOut)
 	}
 	reqCSVBytes, _ := os.ReadFile(reqCSVPath)
@@ -821,7 +821,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	// Verify paginated audit-export honours --limit/--offset and surfaces truncation warning on stderr.
 	pagedAuditPath := filepath.Join(tmpDir, "audit-paged.jsonl")
 	code, out, errOut = execCLI("audit-export", "--format", "jsonl", "--limit", "2", "--offset", "1", "--out", pagedAuditPath, "--session-file", audSession)
-	if code != 0 || !strings.Contains(out, "Saved JSONL audit export") || !strings.Contains(errOut, "truncated at 2 events") {
+	if code != 0 || !strings.Contains(out, "Saved the audit log as JSONL") || !strings.Contains(errOut, "only the first 2 events") {
 		t.Fatalf("expected paginated audit-export exit 0 with truncation warning, got code=%d out=%s err=%s", code, out, errOut)
 	}
 	pagedRaw, _ := os.ReadFile(pagedAuditPath)
@@ -858,5 +858,18 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	}
 	if code, _, _ := execCLI("whoami", "--session-file", opSession); code != 1 {
 		t.Fatalf("expected whoami to fail after logout, got %d", code)
+	}
+}
+
+func TestTimesAndCountsForPeople(t *testing.T) {
+	for in, want := range map[string]string{"": "-", "soon": "soon", "2026-12-27T01:35:55.172Z": time.Date(2026, 12, 27, 1, 35, 55, 0, time.UTC).Local().Format("2 Jan 2006 15:04 MST")} {
+		if got := when(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	for count, want := range []string{"", " One.", " All 2."} {
+		if got := openSessions(count, "One.", "All %d."); got != want {
+			t.Errorf("%d: %q, want %q", count, got, want)
+		}
 	}
 }

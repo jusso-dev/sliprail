@@ -835,7 +835,7 @@ func (s *Service) ExtendGrant(ctx context.Context, actor *auth.User, clientIP, r
 	totalDur := newExp.Sub(grantStart)
 	maxAllowed := time.Duration(target.MaxDurationMinutes) * time.Minute
 	if totalDur > maxAllowed || req.DurationMinutes+addMinutes > target.MaxDurationMinutes {
-		return AccessRequest{}, 0, fmt.Errorf("extension would exceed target maximum JIT duration of %d minutes", target.MaxDurationMinutes)
+		return AccessRequest{}, 0, fmt.Errorf("people can have access to this target for %d minutes at most", target.MaxDurationMinutes)
 	}
 
 	newExpStr := store.FormatTime(newExp)
