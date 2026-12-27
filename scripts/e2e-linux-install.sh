@@ -35,6 +35,8 @@ sudo systemctl stop nginx
 sudo pkill -x nginx || true
 for _ in $(seq 40); do if ! pgrep -x nginx >/dev/null; then break; fi; sleep 0.25; done
 sudo install -m 0644 deploy/nginx/sliprail.conf /etc/nginx/conf.d/sliprail.conf
+# On some of them, another program has port 443 of 127.0.0.2. Then nginx cannot have it on all addresses.
+if ss -ltn | grep -q ' 127\.0\.0\.2:443 '; then sudo sed -i 's/listen 443 /listen 127.0.0.1:443 /' /etc/nginx/conf.d/sliprail.conf; fi
 sudo nginx -t
 sudo systemctl start nginx || { sudo journalctl -u nginx --no-pager -n 30; sudo ss -ltnp; exit 1; }
 
