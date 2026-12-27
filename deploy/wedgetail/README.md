@@ -30,7 +30,7 @@ See `deploy/sentinel/SliprailAudit_CL.kql` for 49 ready-to-use KQL analytic rule
 
 ## Offline Integrity Verification
 
-After ingesting or archiving a JSONL export or signed ZIP archive in Wedgetail or cold sovereign storage, verify that no rows were altered, removed, or reordered:
+Keep the JSONL export or signed ZIP archive exactly as Sliprail wrote it. Rows that a SIEM exports again are written differently, so these commands refuse them. To verify that no rows were altered, removed, or reordered:
 
 ```sh
 sliprail verify-audit --file sliprail-audit.jsonl

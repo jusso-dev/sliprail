@@ -119,6 +119,8 @@ sliprail verify-checkpoint --checkpoint ./checkpoint.json --db ./data/sliprail.d
 sliprail transcript --file ./data/recordings/<session-id>.cast --out transcript.txt
 ```
 
+Check a file exactly as it was downloaded. If another program has written it again, such as `jq` or a SIEM, these commands refuse it, because each line has to be the one that Sliprail wrote.
+
 `transcript` needs `--db` and `SLIPRAIL_VAULT_KEY` (or `--vault-key-file`) for an encrypted recording. It does not need them for one that you downloaded from the console.
 
 `verify-bundle` checks the signatures of the audit events if `SLIPRAIL_AUDIT_HMAC_KEY` is set, or the variable that you name with `--hmac-key-env`. A recording over 128 MB is not in the bundle. Download it on its own, and add `--recording <file>` to check it too.
