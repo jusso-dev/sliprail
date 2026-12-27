@@ -349,7 +349,7 @@ func (g *Gateway) handleBastionConn(ctx context.Context, rawConn net.Conn, hostS
 			if g.audit == nil {
 				return
 			}
-			g.audit.RecordOften(context.Background(), auth.AddressKey(clientIP), "", "", audit.Entry{
+			g.audit.RecordOften(context.Background(), auth.NetworkKey(clientIP), "addresses", clientIP, audit.Entry{
 				Action:   "session.bastion_rate_limited",
 				Outcome:  "refused",
 				Severity: "medium",

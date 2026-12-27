@@ -534,18 +534,22 @@ func NewCommandParser() *CommandParser {
 
 // secretWords are what a question for a secret contains. The longer words also count right after other text, because
 // someone may have begun to type before the question came.
-const secretWords = `(password|pass ?phrase|passcode|passwd|passwort|kennwort|mot de passe|contraseña|token|secret|(access|api|secret|private|encryption|master|auth|storage|account)_(access_)?key|` +
-	`\b(pin|otp|(unseal|access|api|secret|private|pre-?shared|encryption|recovery|master|auth|signing|storage|account|shared) key|(mfa|verification|one-time|authentication|authori[sz]ation|security|recovery|backup) code))\b`
+const secretWords = `(` +
+	// The words for a password in the languages of common software. A word boundary works only for Latin letters.
+	`пароль|密码|密碼|口令|パスワード|暗証番号|비밀번호|` +
+	`(passwort|kennwort|mot de passe|contrase[nñ]a|\bsenha|palavra-passe|wachtwoord|\bparola|\bhas[lł]o|\bheslo|jelsz[oó]|l[oö]senord|passord|adgangskode|salasana|[sş]ifre|` +
+	`password|pass[ -]?phrase|passcode|passwd|token|secret|credentials?|connection[ _]string|(database|sas)[ _]url|community( string)?|(access|api|secret|private|encryption|master|auth|storage|account)_(access_)?key|` +
+	`\b(pin|otp|(unseal|access|api|secret|private|wpa|sas|license|tacacs\+?|pre-?shared|encryption|recovery|master|auth|signing|storage|account|shared) key|(mfa|verification|one-time|authentication|authori[sz]ation|security|recovery|backup) code))\b)`
 
 // sensitivePrompt finds a question for a secret at the end of a line. Before ">" there may be only a few words, because the prompt of
 // a shell can have such a name in it too.
-var sensitivePrompt = regexp.MustCompile(`(?i)(` + secretWords + `.*:|(^|[\s_])(` + secretWords + `|pass|key)(\s[\p{L} ]{1,30})?\s?>)$`)
+var sensitivePrompt = regexp.MustCompile(`(?i)(` + secretWords + `.*[:：]|(^|[\s_])(` + secretWords + `|pass|key)(\s[\p{L}\d()/ ]{1,30})?\s?>)$`)
 
 // secretName finds the name of a secret in any text.
 var secretName = regexp.MustCompile(`(?i)` + secretWords)
 
 // secretQuestion finds the same in the middle of a line, where the host has gone on after the answer.
-var secretQuestion = regexp.MustCompile(`(?i)` + secretWords + `[^:>?]*[:>?]`)
+var secretQuestion = regexp.MustCompile(`(?i)` + secretWords + `[^:：>?？]*[:：>?？]`)
 
 func isSensitivePromptLine(line string) bool {
 	return len(line) < 512 && sensitivePrompt.MatchString(strings.TrimSpace(line))

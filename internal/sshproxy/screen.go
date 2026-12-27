@@ -163,7 +163,11 @@ var paneStatus = regexp.MustCompile(`^\[[^\]]+\]\s*\d+:`)
 
 // hasPaneStatus reports whether the last row is the status line of tmux, such as "[0] 0:bash*".
 func (s *screen) hasPaneStatus() bool {
-	return s.fullScreen && paneStatus.MatchString(s.rowText(len(s.rows)-1, 0, len(s.rows[len(s.rows)-1].cells)))
+	return s.fullScreen && s.showsPaneStatus()
+}
+
+func (s *screen) showsPaneStatus() bool {
+	return paneStatus.MatchString(s.rowText(len(s.rows)-1, 0, len(s.rows[len(s.rows)-1].cells)))
 }
 
 // rowText returns part of a row, with blanks as spaces.

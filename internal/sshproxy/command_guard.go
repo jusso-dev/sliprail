@@ -527,5 +527,6 @@ func (g *CommandGuard) atEndOfInput() (lineOpen, program bool) {
 	p := g.parser
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.started && p.lineIsShown(), p.screen.fullScreen
+	// Without knowing where the line began, the last key can only look as if it was still there, as in "Delete it? Y/n: y".
+	return p.started && p.prompt.known && p.lineIsShown(), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
 }
