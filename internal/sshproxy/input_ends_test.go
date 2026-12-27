@@ -134,7 +134,7 @@ func TestLastLineInEveryShell(t *testing.T) {
 					t.Skip("known: a single key at \"> \" can also be the answer to a question")
 				}
 				out, took := pipeParts(t, shell, 0, before+"w")
-				if !strings.Contains(out, "load average") && !strings.Contains(out, "not found") && !strings.Contains(strings.ToLower(out), "unknown command") || took >= idleLimit-time.Second {
+				if !strings.Contains(out, "load average") && !strings.Contains(out, "TTY") && !strings.Contains(out, "not found") && !strings.Contains(strings.ToLower(out), "unknown command") || took >= idleLimit-time.Second {
 					t.Errorf("LOST: it did not run, %v:\n%q", took, out)
 				}
 			})

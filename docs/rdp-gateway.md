@@ -14,7 +14,7 @@ Sliprail does not draw the desktop itself. That is the job of **guacd**, the con
 | Copying files, shared drives | Off for every target |
 | Command log and command rules | None. A desktop has no commands to read, so the recording is the only record of what someone did. |
 | Sign-in notice | Not shown by Sliprail. Set a logon message on the Windows host through Group Policy. |
-| `SLIPRAIL_MAX_RECORDING_BYTES` | Does not apply. Watch the disk, because long sessions make large files. A recording over 400 MB is too large for the browser to play, but you can download it. |
+| `SLIPRAIL_MAX_RECORDING_BYTES` | Does not apply. Watch the disk, because a desktop that changes all the time can write about 100 MB a minute. A recording over 400 MB is too large for the browser to play, but you can download it. |
 
 ## Set it up
 
