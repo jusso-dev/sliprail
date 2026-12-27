@@ -32,7 +32,8 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq nginx openssh-server jq >/dev/null
 sudo install -m 0644 deploy/nginx/sliprail.conf /etc/nginx/conf.d/sliprail.conf
 sudo nginx -t
-sudo systemctl restart nginx
+for _ in $(seq 20); do if systemctl is-active --quiet nginx; then break; fi; sleep 0.5; done
+sudo systemctl reload-or-restart nginx || { sudo journalctl -u nginx --no-pager -n 30; exit 1; }
 
 say "Start the server"
 guide docs/deployment.md "### With systemd" 2 | tail -25
