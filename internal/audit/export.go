@@ -112,14 +112,25 @@ func (r SentinelRecord) ToEvent() (Event, error) {
 
 // ExportJSONL writes audit events in newline-delimited JSON format for Microsoft Sentinel and Wedgetail.
 func ExportJSONL(w io.Writer, events []Event) error {
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
+	line := jsonLines(w)
 	for _, ev := range events {
-		if err := enc.Encode(ToSentinelRecord(ev)); err != nil {
-			return fmt.Errorf("encode audit event seq %d: %w", ev.Seq, err)
+		if err := line(ev); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// jsonLines returns a function that writes one event as a line.
+func jsonLines(w io.Writer) func(Event) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return func(ev Event) error {
+		if err := enc.Encode(ToSentinelRecord(ev)); err != nil {
+			return fmt.Errorf("encode audit event seq %d: %w", ev.Seq, err)
+		}
+		return nil
+	}
 }
 
 // ExportCEF writes audit events in ArcSight Common Event Format (CEF:0) for Sentinel CEF and Wedgetail SIEM.

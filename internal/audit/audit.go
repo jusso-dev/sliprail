@@ -111,6 +111,7 @@ type VerificationResult struct {
 // Logger appends, queries, exports, and verifies hash-chained audit events.
 type Logger struct {
 	db           *sql.DB
+	read         *sql.DB // for long queries, see store.Reader
 	hmacKey      []byte
 	mu           sync.Mutex
 	sink         *HTTPSink
@@ -164,6 +165,7 @@ func NewLogger(s *store.Store, hmacKey []byte) *Logger {
 	}
 	return &Logger{
 		db:      s.DB(),
+		read:    s.Reader(),
 		hmacKey: keyCopy,
 	}
 }
@@ -500,7 +502,7 @@ func (l *Logger) queryInternal(ctx context.Context, filter QueryFilter, ascendin
 		args = append(args, filter.Offset)
 	}
 
-	rows, err := l.db.QueryContext(ctx, query, args...)
+	rows, err := l.read.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("query audit events: %w", err)
 	}
@@ -615,8 +617,8 @@ func (l *Logger) PrepareSigning(ctx context.Context) error {
 	return err
 }
 
-// verifyPageSize limits how long verification holds the only database connection at a time.
-const verifyPageSize = 2000
+// pageSize is how many events are read at once, so that a long log takes neither much memory nor a connection for long.
+const pageSize = 2000
 
 // Status reports on the ledger cheaply enough to call from a dashboard or health check. It checks only
 // events added since the last verification, and that nothing already verified has gone missing.
@@ -645,20 +647,37 @@ func (l *Logger) Status(ctx context.Context) (VerificationResult, error) {
 	return tail.result(), nil
 }
 
-// verifyAfter checks every event after seq, one page at a time so that other queries can run in between.
+// verifyAfter checks every event after seq.
 func (l *Logger) verifyAfter(ctx context.Context, v *chainVerifier, seq int64) error {
+	err := l.eachEvent(ctx, seq, math.MaxInt64, func(ev Event) error {
+		if !v.step(ev) {
+			return errStop
+		}
+		return nil
+	})
+	if errors.Is(err, errStop) {
+		return nil
+	}
+	return err
+}
+
+// errStop ends eachEvent early.
+var errStop = errors.New("stop")
+
+// eachEvent calls fn for every event after one, up to and including another, in their order. It ends with the first error of fn.
+func (l *Logger) eachEvent(ctx context.Context, after, last int64, fn func(Event) error) error {
 	for {
 		count := 0
-		rows, err := l.db.QueryContext(ctx, `
+		rows, err := l.read.QueryContext(ctx, `
 			SELECT seq, event_id, timestamp, action, outcome, severity,
 				actor_id, actor_email, actor_role,
 				target_id, target_name, session_id, grant_id,
 				client_ip, reason, ticket_ref, details_json,
 				prev_hash, event_hash, hmac_sig
 			FROM audit_events
-			WHERE seq > ?
+			WHERE seq > ? AND seq <= ?
 			ORDER BY seq ASC
-			LIMIT ?`, seq, verifyPageSize)
+			LIMIT ?`, after, last, pageSize)
 		if err != nil {
 			return fmt.Errorf("query audit chain: %w", err)
 		}
@@ -669,10 +688,10 @@ func (l *Logger) verifyAfter(ctx context.Context, v *chainVerifier, seq int64) e
 				return err
 			}
 			count++
-			seq = ev.Seq
-			if !v.step(ev) {
+			after = ev.Seq
+			if err := fn(ev); err != nil {
 				rows.Close()
-				return nil
+				return err
 			}
 		}
 		err = rows.Err()
@@ -680,7 +699,7 @@ func (l *Logger) verifyAfter(ctx context.Context, v *chainVerifier, seq int64) e
 		if err != nil {
 			return fmt.Errorf("iterate audit chain: %w", err)
 		}
-		if count < verifyPageSize {
+		if count < pageSize {
 			return nil
 		}
 	}
@@ -693,7 +712,7 @@ func (l *Logger) checkNotTruncated(ctx context.Context, v, earlier *chainVerifie
 		return nil
 	}
 	var hash string
-	err := l.db.QueryRowContext(ctx, `SELECT event_hash FROM audit_events WHERE seq = ?`, earlier.res.LastSeq).Scan(&hash)
+	err := l.read.QueryRowContext(ctx, `SELECT event_hash FROM audit_events WHERE seq = ?`, earlier.res.LastSeq).Scan(&hash)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("check audit chain head: %w", err)
 	}
@@ -990,13 +1009,18 @@ func scanEvent(scanner interface{ Scan(...any) error }) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
+	return withDetails(ev), nil
+}
+
+// withDetails fills in Details from the text that the database has. Checking a chain does not need them.
+func withDetails(ev Event) Event {
 	if ev.DetailsJSON != "" && ev.DetailsJSON != "{}" {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(ev.DetailsJSON), &m); err == nil {
 			ev.Details = m
 		}
 	}
-	return ev, nil
+	return ev
 }
 
 func defaultSeverity(action, outcome string) string {

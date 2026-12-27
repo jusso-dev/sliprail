@@ -15,7 +15,10 @@ import (
 
 // Store wraps the SQLite database connection pool and schema migrations.
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	readers *sql.DB // see Reader
+
+	integrity *integrity
 }
 
 // Open opens (and migrates) a SQLite database at the given path.
@@ -71,7 +74,7 @@ func Open(path string) (*Store, error) {
 		}
 	}
 
-	s := &Store{db: db}
+	s := &Store{db: db, integrity: &integrity{}}
 	if err := s.Migrate(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate database: %w", err)
@@ -86,8 +89,39 @@ func Open(path string) (*Store, error) {
 				_ = os.Chmod(path+suffix, 0o600)
 			}
 		}
+		if s.readers, err = openReaders(path); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	return s, nil
+}
+
+// maxReaders is how many long queries can run beside each other.
+const maxReaders = 4
+
+// openReaders opens connections that can only read. With a write-ahead log, SQLite lets them read while the one connection of DB writes.
+func openReaders(path string) (*sql.DB, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database path: %w", err)
+	}
+	readers, err := sql.Open("sqlite", sqliteFileURI(absPath, "mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)"))
+	if err != nil {
+		return nil, fmt.Errorf("open readonly database: %w", err)
+	}
+	readers.SetMaxOpenConns(maxReaders)
+	readers.SetMaxIdleConns(maxReaders)
+	return readers, nil
+}
+
+// Reader returns connections for queries that can take long, such as those over the whole audit log. DB has one connection for everything
+// else, so a long query there stops every session until it ends. They see all that has been committed, but nothing of an open transaction.
+func (s *Store) Reader() *sql.DB {
+	if s.readers == nil { // a database in memory, or one that is only read anyway
+		return s.db
+	}
+	return s.readers
 }
 
 // DB exposes the underlying sql.DB for repository queries and transactions.
@@ -104,6 +138,9 @@ func (s *Store) Ping(ctx context.Context) error {
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
+	}
+	if s.readers != nil {
+		_ = s.readers.Close()
 	}
 	return s.db.Close()
 }
@@ -146,7 +183,7 @@ func OpenAsItIs(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, integrity: &integrity{}}, nil
 }
 
 // OpenForBackup is OpenReadOnly for BackupTo. The database itself cannot be changed either, but SQLite's query_only
@@ -182,7 +219,7 @@ func OpenForBackup(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping readonly database: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, integrity: &integrity{}}, nil
 }
 
 // OpenSnapshotReadOnly opens a standalone SQLite backup snapshot in immutable read-only mode
@@ -214,7 +251,7 @@ func OpenSnapshotReadOnly(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping readonly snapshot: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, integrity: &integrity{}}, nil
 }
 
 // BackupTo creates a transactionally consistent online SQLite snapshot using VACUUM INTO.

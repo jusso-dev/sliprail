@@ -17,7 +17,7 @@ You need:
 
 Remote desktops need more, because guacd draws them. In a test with 20 desktops of 1024 by 768 that changed all the time, each took about 22 MB of memory and an eighth of a processor core. A desktop that hardly changes takes almost no processor time.
 
-**How much disk space.** The recording of an SSH session is about one and a half times the size of the text that was on the screen, and 64 MB at most. Remote desktop recordings can be much larger: a desktop that changed all the time wrote about 100 MB a minute, and one that hardly changed almost nothing. [Run Sliprail](operations.md) says how to delete old recordings.
+**How much disk space.** The recording of an SSH session is about one and a half times the size of the text that was on the screen, and 64 MB at most. Remote desktop recordings can be much larger: a desktop that changed all the time wrote about 100 MB a minute, and one that hardly changed almost nothing. [Run Sliprail](operations.md) says how to delete old recordings. The audit log grows too, and is never deleted. A million events take about 1 GB.
 
 The console works in current versions of Chrome, Edge, Firefox, and Safari.
 

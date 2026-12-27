@@ -341,16 +341,14 @@ func EvaluatePosture(ctx context.Context, cfg *config.Config, cfgErr error, live
 	}
 
 	if st != nil {
-		_ = openedRO
 		add(checkRecordingEncryption(ctx, st, cfg.EncryptRecordings))
 
-		// 9. PRAGMA integrity_check and SQLite file permission hygiene
-		var integrity string
-		if err := st.DB().QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
+		// 9. Is the database file damaged, and who can open it?
+		if err := checkDatabaseFile(ctx, st, openedRO); err != nil {
 			add(PostureCheck{
 				ID:             "db.sqlite_integrity",
 				Status:         "fail",
-				Summary:        fmt.Sprintf("The database is damaged (result %q, error %v).", integrity, err),
+				Summary:        fmt.Sprintf("The database is damaged, or could not be checked (%v).", err),
 				Recommendation: "Restore the latest backup that passed its check.",
 			})
 		} else if dbPath != "" && dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
@@ -701,4 +699,24 @@ func countPlainRecordings(ctx context.Context, st *store.Store) (count int, err 
 		}
 	}
 	return count, rows.Err()
+}
+
+// checkDatabaseFile returns an error if the database file is damaged. On its own, as in "sliprail doctor", it checks everything. That takes
+// long, so a server that is running looks at less, and not again within 15 minutes.
+func checkDatabaseFile(ctx context.Context, st *store.Store, thorough bool) error {
+	if !thorough {
+		known, err := st.Integrity(ctx, 15*time.Minute)
+		if err == nil && !known {
+			return ctx.Err()
+		}
+		return err
+	}
+	var result string
+	if err := st.DB().QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return fmt.Errorf("%w: %s", store.ErrDamaged, result)
+	}
+	return nil
 }

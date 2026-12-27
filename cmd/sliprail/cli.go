@@ -359,12 +359,18 @@ func normaliseServerURL(raw string) (string, error) {
 }
 
 // checkAllTargets connects to many hosts, and some of them may not answer.
-const checkAllTargets = "/api/v1/targets/health-check"
+const (
+	checkAllTargets = "/api/v1/targets/health-check"
+	auditArchive    = "/api/v1/audit/archive"
+)
 
 func cliHTTPClient(path string) *http.Client {
 	timeout := 30 * time.Second
-	if path == checkAllTargets {
+	switch {
+	case path == checkAllTargets:
 		timeout = 2 * time.Minute
+	case strings.HasPrefix(path, auditArchive): // the server reads and checks the whole audit log first
+		timeout = time.Hour
 	}
 	return &http.Client{
 		Timeout: timeout,
@@ -375,15 +381,7 @@ func cliHTTPClient(path string) *http.Client {
 }
 
 func cliDoRaw(server, cookie, method, path string, maxBytes int64) (int, []byte, http.Header, error) {
-	req, err := http.NewRequest(method, strings.TrimRight(server, "/")+path, nil)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	req.Header.Set("User-Agent", "sliprail-cli/"+config.Version)
-	if cookie != "" {
-		setCLIAuth(req, cookie)
-	}
-	resp, err := cliHTTPClient(path).Do(req)
+	resp, err := cliRequest(server, cookie, method, path)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -396,19 +394,62 @@ func cliDoRaw(server, cookie, method, path string, maxBytes int64) (int, []byte,
 	if int64(len(raw)) > maxBytes {
 		return resp.StatusCode, nil, resp.Header, fmt.Errorf("response exceeded %d byte safety limit", maxBytes)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errPayload struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errPayload) == nil && errPayload.Error != "" {
-			return resp.StatusCode, raw, resp.Header, errors.New(errPayload.Error)
-		}
-		return resp.StatusCode, raw, resp.Header, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	return resp.StatusCode, raw, resp.Header, cliRefusal(resp.StatusCode, raw)
+}
+
+func cliRequest(server, cookie, method, path string) (*http.Response, error) {
+	req, err := http.NewRequest(method, strings.TrimRight(server, "/")+path, nil)
+	if err != nil {
+		return nil, err
 	}
-	return resp.StatusCode, raw, resp.Header, nil
+	req.Header.Set("User-Agent", "sliprail-cli/"+config.Version)
+	if cookie != "" {
+		setCLIAuth(req, cookie)
+	}
+	return cliHTTPClient(path).Do(req)
+}
+
+// cliRefusal returns the reason that the server gives if it did not do what was asked.
+func cliRefusal(status int, body []byte) error {
+	if status >= 200 && status < 300 {
+		return nil
+	}
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &refusal) == nil && refusal.Error != "" {
+		return errors.New(refusal.Error)
+	}
+	return fmt.Errorf("HTTP %d: %s", status, strings.TrimSpace(string(body)))
+}
+
+// cliDownload saves something of any size to a file. A download that breaks off leaves the file as it was.
+func cliDownload(server, cookie, path, dest string) (size int64, err error) {
+	resp, err := cliRequest(server, cookie, http.MethodGet, path)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return 0, cliRefusal(resp.StatusCode, body)
+	}
+	err = writePrivateOutput(dest, func(w io.Writer) error {
+		size, err = io.Copy(w, resp.Body)
+		return err
+	})
+	return size, err
 }
 
 func writePrivateOutputFile(path string, data []byte) error {
+	return writePrivateOutput(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+}
+
+// writePrivateOutput writes a file that only this person can read. The old file stays until the new one is complete.
+func writePrivateOutput(path string, write func(io.Writer) error) error {
 	if fi, err := os.Lstat(path); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing to write over symlink: %s", path)
@@ -444,7 +485,7 @@ func writePrivateOutputFile(path string, data []byte) error {
 		_ = tmpFile.Close()
 		return fmt.Errorf("chmod output file: %w", err)
 	}
-	if _, err := tmpFile.Write(data); err != nil {
+	if err := write(tmpFile); err != nil {
 		_ = tmpFile.Close()
 		return fmt.Errorf("write output file: %w", err)
 	}
@@ -1348,7 +1389,7 @@ func runCLIArchive(args []string, streams cliIO) int {
 		fmt.Fprintf(streams.Err, "archive error: %v\n", err)
 		return 1
 	}
-	reqPath := "/api/v1/audit/archive"
+	reqPath := auditArchive
 	qs := url.Values{}
 	if s := strings.TrimSpace(*since); s != "" {
 		qs.Set("since", s)
@@ -1359,16 +1400,12 @@ func runCLIArchive(args []string, streams cliIO) int {
 	if encoded := qs.Encode(); encoded != "" {
 		reqPath += "?" + encoded
 	}
-	_, raw, _, err := cliDoRaw(sess.Server, sess.Cookie, http.MethodGet, reqPath, 64<<20)
+	size, err := cliDownload(sess.Server, sess.Cookie, reqPath, dest)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "download audit archive failed: %v\n", err)
 		return 1
 	}
-	if err := writePrivateOutputFile(dest, raw); err != nil {
-		fmt.Fprintf(streams.Err, "archive write error: %v\n", err)
-		return 1
-	}
-	fmt.Fprintf(streams.Out, "Saved the signed archive of the audit log (%d bytes) to %s\n", len(raw), dest)
+	fmt.Fprintf(streams.Out, "Saved the signed archive of the audit log (%d bytes) to %s\n", size, dest)
 	return 0
 }
 

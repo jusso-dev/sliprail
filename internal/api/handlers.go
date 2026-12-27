@@ -6,9 +6,11 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -1584,6 +1586,14 @@ func (s *Server) handleAuditCheckpoint(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, cp)
 }
 
+// tempDirBeside returns the folder of the database, or the usual one for a database in memory.
+func tempDirBeside(dbPath string) string {
+	if dbPath == "" || dbPath == ":memory:" || strings.HasPrefix(dbPath, "file:") {
+		return ""
+	}
+	return filepath.Dir(dbPath)
+}
+
 func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {
 	if s.Audit == nil {
 		WriteError(w, http.StatusServiceUnavailable, "audit logger unavailable")
@@ -1592,7 +1602,16 @@ func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	sinceRaw := strings.TrimSpace(r.URL.Query().Get("since"))
 	untilRaw := strings.TrimSpace(r.URL.Query().Get("until"))
-	zipBytes, cp, winSummary, err := s.Audit.BuildSignedAuditArchiveWindow(r.Context(), s.Cfg.OrgName, s.Cfg.DataResidency, sinceRaw, untilRaw)
+	// It can be large, and only at its end is it clear whether the log is intact. So it goes to a file first. That is beside the database,
+	// because /tmp can be in memory.
+	file, err := os.CreateTemp(tempDirBeside(s.Cfg.DBPath), ".sliprail-archive-*")
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "the archive could not be written. Check the free space of the disk with the database")
+		return
+	}
+	defer file.Close()
+	_ = os.Remove(file.Name()) // it stays until it is closed, and does not stay behind if the server is killed
+	cp, winSummary, err := s.Audit.WriteSignedAuditArchive(r.Context(), file, s.Cfg.OrgName, s.Cfg.DataResidency, sinceRaw, untilRaw)
 	if err != nil {
 		if errors.Is(err, audit.ErrInvalidArchiveWindow) {
 			WriteError(w, http.StatusBadRequest, err.Error())
@@ -1628,8 +1647,17 @@ func (s *Server) handleAuditArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Sliprail-Checkpoint-Seq", strconv.FormatInt(cp.LastSeq, 10))
 	w.Header().Set("X-Sliprail-Checkpoint-SHA256", cp.CheckpointSHA256)
+	size, err := file.Seek(0, io.SeekCurrent)
+	if err == nil {
+		_, err = file.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "the archive could not be read")
+		return
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10)) // not in parts, because the next archive is another one
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(zipBytes)
+	_, _ = io.Copy(w, file)
 }
 
 func (s *Server) handleExportAudit(w http.ResponseWriter, r *http.Request) {

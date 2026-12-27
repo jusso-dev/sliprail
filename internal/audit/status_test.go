@@ -99,11 +99,11 @@ func TestRunningServerNoticesATruncatedOrRewrittenLedger(t *testing.T) {
 }
 
 func TestVerificationCoversEveryPage(t *testing.T) {
-	l, st := newStatusLogger(t, verifyPageSize+5)
-	if res, err := l.VerifyChain(context.Background()); err != nil || !res.Valid || res.TotalEvents != verifyPageSize+5 {
+	l, st := newStatusLogger(t, pageSize+5)
+	if res, err := l.VerifyChain(context.Background()); err != nil || !res.Valid || res.TotalEvents != pageSize+5 {
 		t.Fatalf("expected all pages verified, got %+v (err=%v)", res, err)
 	}
-	for _, seq := range []int{verifyPageSize, verifyPageSize + 1} { // either side of the page boundary
+	for _, seq := range []int{pageSize, pageSize + 1} { // either side of the page boundary
 		t.Run(fmt.Sprint(seq), func(t *testing.T) {
 			if _, err := st.DB().Exec(`UPDATE audit_events SET reason = 'x' WHERE seq = ?`, seq); err != nil {
 				t.Fatal(err)

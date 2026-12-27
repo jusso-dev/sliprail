@@ -3,7 +3,6 @@ package main
 import (
 	"archive/zip"
 	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -12,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/jusso-dev/sliprail/internal/audit"
 	"github.com/jusso-dev/sliprail/internal/store"
@@ -122,15 +120,22 @@ func VerifyAuditArchiveFile(zipPath string, hmacKey []byte) AuditArchiveVerifica
 		return res
 	}
 
-	entries, readErrs := readBoundedZipEntries(zr, maxVerifyZipEntries, maxVerifyZipEntryBytes, maxVerifyZipTotalBytes)
+	if len(zr.File) > maxVerifyZipEntries {
+		fail(fmt.Sprintf("zip archive contains %d entries (exceeds safety limit of %d)", len(zr.File), maxVerifyZipEntries))
+		return res
+	}
+	logs, others := splitArchive(zr, fail)
+	entries, readErrs := readBoundedZipEntries(others, maxVerifyZipEntries, maxVerifyZipEntryBytes, maxVerifyZipTotalBytes)
 	for _, e := range readErrs {
 		fail(e)
 	}
 	if len(entries) == 0 {
-		if len(readErrs) == 0 {
+		if len(readErrs) == 0 && len(logs) == 0 {
 			fail("audit archive is empty")
 		}
-		return res
+		if len(logs) == 0 {
+			return res
+		}
 	}
 
 	manifestRaw, ok := entries["MANIFEST.sha256"]
@@ -172,6 +177,9 @@ func VerifyAuditArchiveFile(zipPath string, hmacKey []byte) AuditArchiveVerifica
 
 	// 1. Verify every manifest entry exists and matches its SHA-256 digest.
 	for name, wantHex := range manifestFiles {
+		if logs[name] != nil {
+			continue // its hash comes with the check of its events
+		}
 		data, exists := entries[name]
 		if !exists {
 			fail(fmt.Sprintf("manifest entry %q is missing from archive", name))
@@ -195,17 +203,21 @@ func VerifyAuditArchiveFile(zipPath string, hmacKey []byte) AuditArchiveVerifica
 			fail(fmt.Sprintf("unlisted file %q present in archive outside MANIFEST.sha256", name))
 		}
 	}
+	for name := range logs {
+		if _, listed := manifestFiles[name]; !listed {
+			fail(fmt.Sprintf("unlisted file %q present in archive outside MANIFEST.sha256", name))
+		}
+	}
 
 	// 3. Parse checkpoint.json and cryptographically verify audit-events.jsonl against it.
 	cpRaw, hasCP := entries["checkpoint.json"]
-	auditRaw, hasAudit := entries["audit-events.jsonl"]
 	if !hasCP {
 		fail("missing checkpoint.json inside audit archive")
 	}
-	if !hasAudit {
+	if logs[ledgerFile] == nil {
 		fail("missing audit-events.jsonl inside audit archive")
 	}
-	if !hasCP || !hasAudit {
+	if !hasCP || logs[ledgerFile] == nil {
 		return res
 	}
 
@@ -219,195 +231,71 @@ func VerifyAuditArchiveFile(zipPath string, hmacKey []byte) AuditArchiveVerifica
 	res.CheckpointSeq = cp.LastSeq
 	res.CheckpointHead = cp.HeadHash
 
-	cpVer, err := audit.VerifyCheckpointAgainstJSONL(cp, bytes.NewReader(auditRaw), hmacKey)
+	// 4. An archive for certain dates also has the events of that time in a file of their own.
+	var window *windowCheck
+	winSummaryRaw, hasWinSummary := entries["window-summary.json"]
+	if logs[windowFile] != nil || hasWinSummary {
+		res.WindowIncluded = true
+		switch {
+		case logs[windowFile] == nil:
+			fail("window-summary.json present without window-events.jsonl")
+		case !hasWinSummary:
+			fail("window-events.jsonl present without window-summary.json")
+		default:
+			if window, err = newWindowCheck(winSummaryRaw, cp, hmacKey, fail); err != nil {
+				fail(err.Error())
+			}
+		}
+	}
+	var windowLog *logStream
+	if logs[windowFile] != nil {
+		if windowLog, err = openLog(logs[windowFile]); err != nil {
+			fail(err.Error())
+			return res
+		}
+		if window != nil {
+			window.lines = bufio.NewScanner(windowLog.read)
+			window.lines.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		}
+	}
+
+	// 5. Verify the whole log against the checkpoint, and the window against the log.
+	ledger, err := openLog(logs[ledgerFile])
 	if err != nil {
-		fail(fmt.Sprintf("checkpoint verification error: %v", err))
+		fail(err.Error())
 		return res
 	}
-	if !cpVer.Valid {
+	var each func(audit.Event)
+	if window != nil {
+		each = window.see
+	}
+	cpVer, err := audit.VerifyCheckpointAgainstJSONLEach(cp, ledger.read, hmacKey, each)
+	switch {
+	case err != nil:
+		fail(fmt.Sprintf("checkpoint verification error: %v", err))
+	case !cpVer.Valid:
 		fail(fmt.Sprintf("checkpoint/ledger verification failed: %s", cpVer.Error))
-	} else {
+	default:
 		res.LedgerEventsVerified = cpVer.ChainVerification.TotalEvents
 	}
-
-	// 4. If this is a time-bounded windowed archive, cross-check window-events.jsonl + window-summary.json
-	//    against the cryptographically verified full audit-events.jsonl ledger.
-	winEventsRaw, hasWinEvents := entries["window-events.jsonl"]
-	winSummaryRaw, hasWinSummary := entries["window-summary.json"]
-	if hasWinEvents || hasWinSummary {
-		res.WindowIncluded = true
-		if !hasWinEvents {
-			fail("window-summary.json present without window-events.jsonl")
-			return res
-		}
-		if !hasWinSummary {
-			fail("window-events.jsonl present without window-summary.json")
-			return res
-		}
-
-		var summary audit.ArchiveWindowSummary
-		if err := json.Unmarshal(winSummaryRaw, &summary); err != nil {
-			fail(fmt.Sprintf("invalid window-summary.json: %v", err))
-			return res
-		}
-		if subtle.ConstantTimeCompare([]byte(strings.ToLower(summary.CheckpointSHA256)), []byte(strings.ToLower(cp.CheckpointSHA256))) != 1 {
-			fail(fmt.Sprintf("window-summary.json checkpoint_sha256 (%s) does not match checkpoint.json (%s)", summary.CheckpointSHA256, cp.CheckpointSHA256))
-		}
-		if summary.TotalLedgerEvents != cp.TotalEvents {
-			fail(fmt.Sprintf("window-summary.json total_ledger_events (%d) does not match checkpoint (%d)", summary.TotalLedgerEvents, cp.TotalEvents))
-		}
-
-		var (
-			sinceTime time.Time
-			untilTime time.Time
-			hasSince  bool
-			hasUntil  bool
-		)
-		if strings.TrimSpace(summary.Since) != "" {
-			t, pErr := store.ParseTime(strings.TrimSpace(summary.Since))
-			if pErr != nil {
-				fail(fmt.Sprintf("invalid window-summary.json since timestamp %q: %v", summary.Since, pErr))
-				return res
-			}
-			sinceTime, hasSince = t, true
-		}
-		if strings.TrimSpace(summary.Until) != "" {
-			t, pErr := store.ParseTime(strings.TrimSpace(summary.Until))
-			if pErr != nil {
-				fail(fmt.Sprintf("invalid window-summary.json until timestamp %q: %v", summary.Until, pErr))
-				return res
-			}
-			untilTime, hasUntil = t, true
-		}
-		if !hasSince && !hasUntil {
-			fail("window-summary.json must declare at least one of since or until")
-			return res
-		}
-		if hasSince && hasUntil && untilTime.Before(sinceTime) {
-			fail(fmt.Sprintf("window-summary.json has inverted window: until (%s) precedes since (%s)", summary.Until, summary.Since))
-			return res
-		}
-
-		ledgerEvents, lErr := parseJSONLEventsSlice(auditRaw)
-		if lErr != nil {
-			fail(fmt.Sprintf("index audit-events.jsonl: %v", lErr))
-			return res
-		}
-		ledgerHashes := make(map[int64]string, len(ledgerEvents))
-		expectedWindow := make([]audit.Event, 0, len(ledgerEvents))
-		for _, lev := range ledgerEvents {
-			ledgerHashes[lev.Seq] = lev.EventHash
-			evTime, tErr := store.ParseTime(lev.Timestamp)
-			if tErr != nil {
-				continue
-			}
-			if hasSince && evTime.Before(sinceTime) {
-				continue
-			}
-			if hasUntil && evTime.After(untilTime) {
-				continue
-			}
-			expectedWindow = append(expectedWindow, lev)
-		}
-
-		winEvents, wErr := parseJSONLEventsSlice(winEventsRaw)
-		if wErr != nil {
-			fail(fmt.Sprintf("parse window-events.jsonl: %v", wErr))
-			return res
-		}
-		if len(winEvents) != summary.MatchedEvents {
-			fail(fmt.Sprintf("window-events.jsonl contains %d event(s) but window-summary.json declares %d", len(winEvents), summary.MatchedEvents))
-		}
-		if len(winEvents) != len(expectedWindow) {
-			fail(fmt.Sprintf("window-events.jsonl contains %d event(s) but verified ledger has %d event(s) within declared window [%s, %s]",
-				len(winEvents), len(expectedWindow), summary.Since, summary.Until))
-		}
-		var prevSeq int64
-		for i, wev := range winEvents {
-			if wev.Seq <= prevSeq {
-				fail(fmt.Sprintf("window-events.jsonl sequence out of order at seq %d (prev %d)", wev.Seq, prevSeq))
-				break
-			}
-			prevSeq = wev.Seq
-			if i < len(expectedWindow) && wev.Seq != expectedWindow[i].Seq {
-				fail(fmt.Sprintf("window-events.jsonl completeness mismatch at index %d: got seq %d, expected seq %d for declared window", i, wev.Seq, expectedWindow[i].Seq))
-			}
-			wantHash, exists := ledgerHashes[wev.Seq]
-			if !exists {
-				fail(fmt.Sprintf("window-events.jsonl contains seq %d not present in audit-events.jsonl", wev.Seq))
-				continue
-			}
-			// Recompute hash of the windowed event itself and confirm it equals the verified full ledger hash!
-			recomputed, hErr := audit.ComputeHash(wev)
-			if hErr != nil ||
-				subtle.ConstantTimeCompare([]byte(recomputed), []byte(wantHash)) != 1 ||
-				subtle.ConstantTimeCompare([]byte(wev.EventHash), []byte(wantHash)) != 1 {
-				fail(fmt.Sprintf("window-events.jsonl seq %d hash mismatch against verified ledger", wev.Seq))
-				continue
-			}
-			if len(hmacKey) > 0 {
-				wantHMAC := audit.ComputeHMAC(wev.EventHash, hmacKey)
-				if subtle.ConstantTimeCompare([]byte(wev.HMACSig), []byte(wantHMAC)) != 1 {
-					fail(fmt.Sprintf("window-events.jsonl seq %d HMAC signature mismatch", wev.Seq))
-					continue
-				}
-			}
-		}
-		if len(winEvents) > 0 {
-			if winEvents[0].Seq != summary.FirstSeq || winEvents[len(winEvents)-1].Seq != summary.LastSeq {
-				fail(fmt.Sprintf("window-summary.json seq range (%d..%d) does not match window-events.jsonl (%d..%d)",
-					summary.FirstSeq, summary.LastSeq, winEvents[0].Seq, winEvents[len(winEvents)-1].Seq))
-			}
-			if summary.FirstTimestamp != "" && summary.FirstTimestamp != winEvents[0].Timestamp {
-				fail(fmt.Sprintf("window-summary.json first_timestamp (%s) does not match window-events.jsonl (%s)",
-					summary.FirstTimestamp, winEvents[0].Timestamp))
-			}
-			if summary.LastTimestamp != "" && summary.LastTimestamp != winEvents[len(winEvents)-1].Timestamp {
-				fail(fmt.Sprintf("window-summary.json last_timestamp (%s) does not match window-events.jsonl (%s)",
-					summary.LastTimestamp, winEvents[len(winEvents)-1].Timestamp))
-			}
-		} else if summary.FirstSeq != 0 || summary.LastSeq != 0 || summary.FirstTimestamp != "" || summary.LastTimestamp != "" {
-			fail(fmt.Sprintf("empty window-events.jsonl declares non-zero range (%d..%d, %q..%q)",
-				summary.FirstSeq, summary.LastSeq, summary.FirstTimestamp, summary.LastTimestamp))
-		}
-		res.WindowEventsVerified = len(winEvents)
+	if window != nil {
+		window.finish()
+		res.WindowEventsVerified = window.got
 	}
-
-	return res
-}
-
-func parseJSONLEventsSlice(raw []byte) ([]audit.Event, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	out := make([]audit.Event, 0)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	for _, log := range []*logStream{ledger, windowLog} {
+		if log == nil {
 			continue
 		}
-		var rec audit.SentinelRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			return nil, fmt.Errorf("parse line %d: %w", lineNo, err)
+		want, listed := manifestFiles[log.name]
+		if !listed {
+			_ = log.file.Close() // that has been reported
+			continue
 		}
-		ev, err := rec.ToEvent()
-		if err != nil {
-			return nil, fmt.Errorf("convert line %d: %w", lineNo, err)
+		if err := log.finish(want); err != nil {
+			fail(err.Error())
+			continue
 		}
-		out = append(out, ev)
+		res.FilesVerified++
 	}
-	return out, scanner.Err()
-}
-
-// canOpen reports whether there is a file to check. A spelling mistake must not read as if someone had changed the evidence.
-func canOpen(path string) bool {
-	info, err := os.Stat(path)
-	if err == nil && info.IsDir() {
-		err = fmt.Errorf("%s is a folder", path)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nothing was checked: %v\n", err)
-	}
-	return err == nil
+	return res
 }

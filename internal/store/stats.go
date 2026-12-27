@@ -41,34 +41,16 @@ var inspectedTables = []string{
 }
 
 // Stats inspects SQLite storage usage, WAL sidecar size, schema version, quick_check integrity,
-// and row counts across all core Sliprail tables without mutating the database.
+// and row counts across all core Sliprail tables without mutating the database. It reads the whole file.
 func (s *Store) Stats(ctx context.Context, dbPath string) (DBStats, error) {
-	if s == nil || s.db == nil {
-		return DBStats{}, fmt.Errorf("database store is not open")
+	st, err := s.Sizes(ctx, dbPath)
+	if err != nil {
+		return DBStats{}, err
 	}
-	st := DBStats{
-		DBPath:      dbPath,
-		TableCounts: make(map[string]int, len(inspectedTables)),
-	}
-
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&st.SchemaVersion); err != nil {
-		return DBStats{}, fmt.Errorf("query schema version: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `PRAGMA journal_mode;`).Scan(&st.JournalMode); err != nil {
-		return DBStats{}, fmt.Errorf("query journal_mode: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `PRAGMA page_size;`).Scan(&st.PageSize); err != nil {
-		return DBStats{}, fmt.Errorf("query page_size: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `PRAGMA page_count;`).Scan(&st.PageCount); err != nil {
-		return DBStats{}, fmt.Errorf("query page_count: %w", err)
-	}
-	if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count;`).Scan(&st.FreelistCount); err != nil {
-		return DBStats{}, fmt.Errorf("query freelist_count: %w", err)
-	}
+	st.TableCounts = make(map[string]int, len(inspectedTables))
 
 	var qc string
-	if err := s.db.QueryRowContext(ctx, `PRAGMA quick_check(1);`).Scan(&qc); err != nil {
+	if err := s.Reader().QueryRowContext(ctx, `PRAGMA quick_check(1);`).Scan(&qc); err != nil {
 		return DBStats{}, fmt.Errorf("run quick_check: %w", err)
 	}
 	st.IntegrityOK = strings.EqualFold(strings.TrimSpace(qc), "ok")
@@ -76,10 +58,38 @@ func (s *Store) Stats(ctx context.Context, dbPath string) (DBStats, error) {
 	for _, tbl := range inspectedTables {
 		var cnt int
 		// tbl comes strictly from the compile-time allowlist above.
-		if err := s.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s", tbl)).Scan(&cnt); err != nil {
+		if err := s.Reader().QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s", tbl)).Scan(&cnt); err != nil {
 			return DBStats{}, fmt.Errorf("count rows in %s: %w", tbl, err)
 		}
 		st.TableCounts[tbl] = cnt
+	}
+
+	return st, nil
+}
+
+// Sizes returns the part of Stats that costs nothing: the version of the tables, and how much space the files take.
+func (s *Store) Sizes(ctx context.Context, dbPath string) (DBStats, error) {
+	if s == nil || s.db == nil {
+		return DBStats{}, fmt.Errorf("database store is not open")
+	}
+	st := DBStats{
+		DBPath: dbPath,
+	}
+
+	if err := s.Reader().QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&st.SchemaVersion); err != nil {
+		return DBStats{}, fmt.Errorf("query schema version: %w", err)
+	}
+	if err := s.Reader().QueryRowContext(ctx, `PRAGMA journal_mode;`).Scan(&st.JournalMode); err != nil {
+		return DBStats{}, fmt.Errorf("query journal_mode: %w", err)
+	}
+	if err := s.Reader().QueryRowContext(ctx, `PRAGMA page_size;`).Scan(&st.PageSize); err != nil {
+		return DBStats{}, fmt.Errorf("query page_size: %w", err)
+	}
+	if err := s.Reader().QueryRowContext(ctx, `PRAGMA page_count;`).Scan(&st.PageCount); err != nil {
+		return DBStats{}, fmt.Errorf("query page_count: %w", err)
+	}
+	if err := s.Reader().QueryRowContext(ctx, `PRAGMA freelist_count;`).Scan(&st.FreelistCount); err != nil {
+		return DBStats{}, fmt.Errorf("query freelist_count: %w", err)
 	}
 
 	cleanPath := strings.TrimSpace(dbPath)

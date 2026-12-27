@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"fmt"
 	"net/http"
@@ -12,6 +13,9 @@ import (
 	"github.com/jusso-dev/sliprail/internal/store"
 )
 
+// integrityMaxAge is how old the last check of the database file may be.
+const integrityMaxAge = 15 * time.Minute
+
 // handleMetrics exposes Sliprail operational and compliance metrics in Prometheus text exposition format (0.0.4).
 // Access requires either a matching SLIPRAIL_METRICS_TOKEN Bearer token or an authenticated admin/auditor session.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
@@ -20,7 +24,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	db := s.Store.DB()
+	db := s.Store.Reader()
 
 	var b strings.Builder
 	b.Grow(2048)
@@ -230,9 +234,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("# TYPE sliprail_ssh_ca_revoked_certs_total gauge\n")
 	fmt.Fprintf(&b, "sliprail_ssh_ca_revoked_certs_total %d\n", revokedSSHCerts)
 
-	dbIntegrityOK := 0
-	if dbStats, err := s.Store.Stats(ctx, s.Cfg.DBPath); err == nil {
-		dbIntegrityOK = boolGauge(dbStats.IntegrityOK)
+	if dbStats, err := s.Store.Sizes(ctx, s.Cfg.DBPath); err == nil {
 		b.WriteString("# HELP sliprail_db_schema_version Applied Sliprail SQLite database schema migration version.\n")
 		b.WriteString("# TYPE sliprail_db_schema_version gauge\n")
 		fmt.Fprintf(&b, "sliprail_db_schema_version %d\n", dbStats.SchemaVersion)
@@ -243,9 +245,14 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		b.WriteString("# TYPE sliprail_db_wal_bytes gauge\n")
 		fmt.Fprintf(&b, "sliprail_db_wal_bytes %d\n", dbStats.WALBytes)
 	}
-	b.WriteString("# HELP sliprail_db_integrity_ok SQLite PRAGMA quick_check integrity status (1 = ok, 0 = failed).\n")
-	b.WriteString("# TYPE sliprail_db_integrity_ok gauge\n")
-	fmt.Fprintf(&b, "sliprail_db_integrity_ok %d\n", dbIntegrityOK)
+	// The check reads the whole file. Until the first one has ended, there is nothing to report.
+	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if known, err := s.Store.Integrity(wait, integrityMaxAge); known {
+		b.WriteString("# HELP sliprail_db_integrity_ok SQLite PRAGMA quick_check integrity status, at most 15 minutes old (1 = ok, 0 = failed).\n")
+		b.WriteString("# TYPE sliprail_db_integrity_ok gauge\n")
+		fmt.Fprintf(&b, "sliprail_db_integrity_ok %d\n", boolGauge(err == nil))
+	}
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

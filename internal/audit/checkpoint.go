@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 
 	"github.com/jusso-dev/sliprail/internal/store"
@@ -95,6 +96,11 @@ func (l *Logger) GenerateCheckpoint(ctx context.Context, organisation, dataResid
 		return Checkpoint{}, fmt.Errorf("cannot mint checkpoint: audit chain invalid at seq %d: %s", chain.BrokenAtSeq, chain.Error)
 	}
 
+	return l.sealCheckpoint(organisation, dataResidency, chain, lastEventID, lastEventTS)
+}
+
+// sealCheckpoint makes the receipt for a chain that has been verified.
+func (l *Logger) sealCheckpoint(organisation, dataResidency string, chain VerificationResult, lastEventID, lastEventTS string) (Checkpoint, error) {
 	cp := Checkpoint{
 		SchemaVersion:      1,
 		Organisation:       organisation,
@@ -279,36 +285,25 @@ func (l *Logger) VerifyCheckpointAgainstDB(ctx context.Context, cp Checkpoint) (
 		return v.finish(), nil
 	}
 
-	rows, err := l.db.QueryContext(ctx, `
-		SELECT seq, event_id, timestamp, action, outcome, severity,
-			actor_id, actor_email, actor_role,
-			target_id, target_name, session_id, grant_id,
-			client_ip, reason, ticket_ref, details_json,
-			prev_hash, event_hash, hmac_sig
-		FROM audit_events
-		ORDER BY seq ASC`)
-	if err != nil {
-		return CheckpointVerificationResult{}, fmt.Errorf("query audit ledger: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		ev, sErr := scanEventRaw(rows)
-		if sErr != nil {
-			return CheckpointVerificationResult{}, sErr
-		}
+	err := l.eachEvent(ctx, math.MinInt64, math.MaxInt64, func(ev Event) error {
 		if !v.step(ev) {
-			break
+			return errStop
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return CheckpointVerificationResult{}, err
+		return nil
+	})
+	if err != nil && !errors.Is(err, errStop) {
+		return CheckpointVerificationResult{}, fmt.Errorf("query audit ledger: %w", err)
 	}
 	return v.finish(), nil
 }
 
 // VerifyCheckpointAgainstJSONL streams an exported SliprailAudit_CL JSONL stream in O(1) memory and validates cp against it.
 func VerifyCheckpointAgainstJSONL(cp Checkpoint, r io.Reader, hmacKey []byte) (CheckpointVerificationResult, error) {
+	return VerifyCheckpointAgainstJSONLEach(cp, r, hmacKey, nil)
+}
+
+// VerifyCheckpointAgainstJSONLEach also calls each for every event that is part of the chain, in its order.
+func VerifyCheckpointAgainstJSONLEach(cp Checkpoint, r io.Reader, hmacKey []byte, each func(Event)) (CheckpointVerificationResult, error) {
 	v, ok := newCheckpointVerifier(cp, hmacKey)
 	if !ok {
 		return v.finish(), nil
@@ -331,6 +326,9 @@ func VerifyCheckpointAgainstJSONL(cp Checkpoint, r io.Reader, hmacKey []byte) (C
 		}
 		if !v.step(ev) {
 			return v.finish(), nil
+		}
+		if each != nil {
+			each(ev)
 		}
 	}
 	if err := sc.Err(); err != nil {
