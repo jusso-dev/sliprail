@@ -111,6 +111,8 @@ type CommandParser struct {
 	noEditorAt string             // the prompt of a shell that has shown that it has no line editor, as a key
 	forgotten  string             // typed since the last Enter, but taken by another program as far as anyone can tell
 	echoedText bool               // the terminal has shown the forgotten text, so a shell without a line editor may run it
+	blanks     int                // how often Enter was pressed on its own since the shell last waited, before its prompt came
+	lastLine   string             // the line that it waited for then
 	inProgram  string             // typed in a program that fills the screen, since it last answered
 	early      []earlyLine        // lines that were entered before the host showed what they are for
 	lineBreaks int                // how often Enter was pressed without a line break from the host yet
@@ -245,6 +247,9 @@ func (p *CommandParser) watchEarly(finished bool) {
 	}
 	p.promptIdle = false
 	s := p.screen
+	if finished && p.blanks > 0 && !s.fullScreen {
+		p.findFilledIn()
+	}
 	if len(p.early) == 0 || s.fullScreen {
 		return
 	}
@@ -324,6 +329,25 @@ func (p *CommandParser) watchEarly(finished bool) {
 		ran = ExtractedCommand{Command: unreadInput, hints: []string{rest}, unread: true, onlyIfFlagged: true}
 	}
 	p.waiting = append(p.waiting, ran)
+}
+
+// findFilledIn looks for a line that a shell had put after its prompt by itself, as with "print -z" in zsh, and that ran because someone
+// had pressed Enter before the prompt came. Nobody typed it, so nothing else would tell the log about it.
+func (p *CommandParser) findFilledIn() {
+	s := p.screen
+	before, rest, atPrompt := p.splitAtPrompt(s.span(s.lineStart(), 0, s.lineEnd(), -1) + " ")
+	if rest = strings.TrimSpace(rest); !atPrompt || strings.TrimSpace(before) != "" || rest != "" && squeeze(rest) == squeeze(p.lastLine) {
+		return // it is output, or the line before, which the host shows only now
+	}
+	p.blanks--
+	if rest == "" || p.unconfirmed != nil || slices.ContainsFunc(p.early, func(e earlyLine) bool { return !e.decided || e.logged }) {
+		return // it was only Enter, or something else looks after it
+	}
+	filledIn := ExtractedCommand{Command: rest + confirmedNote, also: []string{rest}, prompt: p.prompts.last, ran: true}
+	if s.readRow != s.first+s.lineStart() { // without the mark of a shell, a program can have shown the prompt too
+		filledIn = ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{rest}, prompt: p.prompts.last, ran: true, exposed: true}
+	}
+	p.waiting = append(p.waiting, filledIn)
 }
 
 // shownAgain returns which of the open lines a shell has shown after its prompt on a finished line, or -1. If nobody has
@@ -1820,6 +1844,14 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	}
 	if p.unconfirmed == nil && !canCheck && blankAt.known && len(commands) == 0 {
 		p.unconfirmed = &enteredCommand{prompt: blankAt}
+	}
+	if canCheck || behindPrompt {
+		p.blanks, p.lastLine = 0, typed
+		if typed == "" {
+			p.lastLine = shown
+		}
+	} else if keys == "" && len(commands) == 0 && !blankAt.known && !p.screen.fullScreen {
+		p.blanks++
 	}
 	atPrompt := canCheck || behindPrompt || p.prompts.knows(prompt.before)
 	switch {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,9 @@ func TestLongLastLineRunsOnce(t *testing.T) {
 	for _, shell := range []string{"bash --noprofile --norc -i", "zsh -f -i", "dash -i"} {
 		for _, before := range []string{"true", "sleep 1.5"} {
 			t.Run(shell[:4]+", "+before, func(t *testing.T) {
+				if runtime.GOOS == "darwin" && strings.HasPrefix(shell, "bash") && before != "true" {
+					t.Skip("bash 3.2 draws a long line wrongly if text that was typed early is in front of its prompt, so nobody can read it")
+				}
 				t.Parallel()
 				file := filepath.Join(t.TempDir(), "out")
 				host, port := startShellHost(t, "sh", "-c", "stty cols 120 rows 34; exec "+shell)
