@@ -127,6 +127,28 @@ func OpenReadOnly(path string) (*Store, error) {
 	return st, nil
 }
 
+// OpenAsItIs opens the database of a server that may be running, and may be of an earlier version, to add something to it. Unlike Open,
+// it neither creates the database nor changes its tables.
+func OpenAsItIs(path string) (*Store, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat database: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("database path must be a regular file: %s", path)
+	}
+	db, err := sql.Open("sqlite", sqliteFileURI(path, "mode=rw&_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"))
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open sqlite database: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
 // OpenForBackup is OpenReadOnly for BackupTo. The database itself cannot be changed either, but SQLite's query_only
 // setting would also stop it from writing the copy.
 func OpenForBackup(path string) (*Store, error) {

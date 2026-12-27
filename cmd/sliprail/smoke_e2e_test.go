@@ -834,8 +834,8 @@ func TestLiveDockerComposeStackE2E(t *testing.T) {
 		Posture compliance.PostureReport `json:"posture"`
 	}
 	doJSON(http.MethodGet, "/api/v1/compliance/posture", audCk, nil, http.StatusOK, &postureOut)
-	if len(postureOut.Posture.Checks) != 18 {
-		t.Fatalf("expected 18 live posture checks, got %d", len(postureOut.Posture.Checks))
+	if len(postureOut.Posture.Checks) != 19 {
+		t.Fatalf("expected 19 live posture checks, got %d", len(postureOut.Posture.Checks))
 	}
 	for _, chk := range postureOut.Posture.Checks {
 		if (chk.ID == "audit.hash_chain" || chk.ID == "db.sqlite_integrity") && chk.Status != "pass" {

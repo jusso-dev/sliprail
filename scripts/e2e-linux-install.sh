@@ -94,6 +94,7 @@ guide docs/operations.md "**With systemd**, this backs up" 1
 systemctl list-timers --no-pager sliprail-backup.timer
 sudo journalctl -u sliprail-backup --no-pager | tail -5
 sudo ls -la /var/backups/sliprail /var/backups/sliprail/recordings
+sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor | grep -E 'PASS.*backup\.recent'
 COPY=$(sudo find /var/backups/sliprail -name 'sliprail-*Z.db' | sort | tail -1)
 sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env restore-check --db "$COPY" --recordings-dir /var/backups/sliprail/recordings --require-vault-key
 api POST credentials '{"name": "added after the backup", "provider": "local", "kind": "ssh_password", "username": "x", "password": "not-in-the-backup"}' >/dev/null

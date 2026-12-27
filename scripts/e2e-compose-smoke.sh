@@ -84,6 +84,7 @@ echo "==> Checking the audit log, a backup, a restore, and the settings in the r
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail restore-check --db /tmp/sliprail-smoke-backup.db --recordings-dir /data/recordings --vault-key-file /data/vault.key --require-vault-key
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail prune-recordings --db /data/sliprail.db --recordings-dir /data/recordings --older-than-days 90 --dry-run
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail db-stats --db /data/sliprail.db
-"${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail doctor --db /data/sliprail.db --recordings-dir /data/recordings
+"${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail doctor --db /data/sliprail.db --recordings-dir /data/recordings | tee /tmp/sliprail-doctor.txt
+grep -E 'PASS.*backup\.recent' /tmp/sliprail-doctor.txt >/dev/null
 
 echo "==> All of it works."

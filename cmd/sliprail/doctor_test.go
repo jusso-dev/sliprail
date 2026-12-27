@@ -41,6 +41,7 @@ func TestDoctorHardenedProductionPassAndStrictMode(t *testing.T) {
 	if _, err := br.InitOrRotateSSHCA(ctx, broker.ActorContext{Email: "carol@acme.au", Role: "admin"}, false); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
+	logBackup(dbPath, "a copy", hmacKey, nil)
 
 	hardenedCfg := &config.Config{
 		BaseURL:                "https://pam.acme.com.au",
@@ -67,8 +68,8 @@ func TestDoctorHardenedProductionPassAndStrictMode(t *testing.T) {
 	if report.OverallStatus != "pass" || report.Failures != 0 || report.Warnings != 0 {
 		t.Fatalf("expected hardened config to pass with 0 warnings and 0 failures, got: %+v", report)
 	}
-	if report.Passed != 18 {
-		t.Fatalf("expected all 18 checks passing, got %d", report.Passed)
+	if report.Passed != 19 {
+		t.Fatalf("expected all 19 checks passing, got %d", report.Passed)
 	}
 }
 

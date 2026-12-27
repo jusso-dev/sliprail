@@ -30,7 +30,7 @@ sudo systemctl enable --now sliprail-backup.timer
 sudo systemctl start sliprail-backup.service   # the first one now
 ```
 
-If a backup fails, `systemctl --failed` lists `sliprail-backup.service`. Watch for that in your monitoring.
+If a backup fails, `systemctl --failed` lists `sliprail-backup.service`. Watch for that in your monitoring. The server checks under **Compliance** also warn if the last backup failed, or is more than two days old.
 
 **With Docker Compose**, run this every night, for example with `cron`. It writes to the data volume first, and then copies that out of the container:
 
@@ -148,7 +148,7 @@ Run these from a scheduler, and raise an alert if one exits with an error.
 | Job | Command | How often |
 | --- | --- | --- |
 | Save proof of the audit log | `sliprail cli checkpoint --out <file>` | Hourly |
-| Check the configuration, including old credentials and overdue reviews | `sliprail cli posture --strict` | Daily |
+| Check the configuration, including old credentials, overdue reviews, and the age of the last backup | `sliprail cli posture --strict` | Daily |
 | Back up | See [Back up](#back-up) | Daily |
 | Check the backup and every recording | `sliprail restore-check`, as above | Weekly |
 | Delete old recordings | `sliprail prune-recordings --older-than-days 365` | Monthly |

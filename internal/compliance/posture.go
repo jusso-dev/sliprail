@@ -42,13 +42,13 @@ type PostureReport struct {
 	Checks        []PostureCheck `json:"checks"`
 }
 
-// EvaluatePosture runs Sliprail's 17 sovereign security posture, storage hygiene, and cryptographic
+// EvaluatePosture runs Sliprail's sovereign security posture, storage hygiene, and cryptographic
 // integrity checks. When liveStore is nil (offline CLI mode), dbPath is opened strictly read-only.
 func EvaluatePosture(ctx context.Context, cfg *config.Config, cfgErr error, liveStore *store.Store, dbOverride, recOverride string) PostureReport {
 	report := PostureReport{
 		CheckedAt: store.FormatTime(store.NowUTC()),
 		Version:   config.Version,
-		Checks:    make([]PostureCheck, 0, 17),
+		Checks:    make([]PostureCheck, 0, 20),
 	}
 
 	add := func(c PostureCheck) {
@@ -556,6 +556,7 @@ func EvaluatePosture(ctx context.Context, cfg *config.Config, cfgErr error, live
 			})
 		}
 		add(accessReviewCheck(ctx, st, cfg))
+		add(backupCheck(ctx, st))
 
 		// 15. SSH target host-key fingerprint pinning (MITM defence)
 		var totalSSH, unpinnedSSH int

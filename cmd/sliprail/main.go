@@ -636,6 +636,9 @@ func runBackup(args []string) int {
 		return 2
 	}
 	verified, sizeBytes, err := backupDatabase(context.Background(), absSrc, absDst, *overwrite, hmacKey)
+	if !errors.Is(err, errSameFile) {
+		logBackup(absSrc, absDst, hmacKey, err)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if errors.Is(err, errSameFile) {

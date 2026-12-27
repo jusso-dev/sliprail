@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jusso-dev/sliprail/internal/audit"
+	"github.com/jusso-dev/sliprail/internal/compliance"
 	"github.com/jusso-dev/sliprail/internal/pam"
 	"github.com/jusso-dev/sliprail/internal/store"
 )
@@ -58,6 +59,7 @@ var (
 func runBackupToFolder(db, recordings, folder string, keep int, hmacKey []byte, asJSON bool) int {
 	b := folderBackup{db: db, recordings: recordings, folder: folder, keep: keep, hmacKey: hmacKey}
 	res, err := b.run(context.Background())
+	logBackup(db, res.Database, hmacKey, err)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "the backup failed: %v\n", err)
 		return 1
@@ -82,6 +84,26 @@ func runBackupToFolder(db, recordings, folder string, keep int, hmacKey []byte, 
 	}
 	fmt.Printf("The folder has %d %s of the database now. Deleted: %d old, and %s that no copy needs any more.\n", res.CopiesKept, copies, res.CopiesDeleted, count(res.RecordingsGone, "recording"))
 	return min(len(res.Problems), 1)
+}
+
+// logBackup adds the result of a backup to the audit log of the server, so that the server checks can say when the last one was. The
+// backup is just as good without it, so a problem here is only a warning.
+func logBackup(db, copied string, hmacKey []byte, failure error) {
+	st, err := store.OpenAsItIs(db)
+	if err == nil {
+		defer st.Close()
+		ledger := audit.NewLogger(st, hmacKey)
+		if err = ledger.CheckSigningKey(context.Background()); err == nil {
+			entry := audit.Entry{Action: compliance.BackupFinished, Outcome: "success", ActorEmail: "cli:backup", ActorRole: "system", Details: map[string]any{"copy": copied}}
+			if failure != nil {
+				entry = audit.Entry{Action: compliance.BackupFailed, Outcome: "failed", Severity: "medium", ActorEmail: "cli:backup", ActorRole: "system", Reason: failure.Error()}
+			}
+			_, err = ledger.Record(context.Background(), entry)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: the audit log has no entry for this backup, so the server checks do not know about it: %v\n", err)
+	}
 }
 
 // count writes a number with a word, such as "1 event" or "2 events".

@@ -132,8 +132,8 @@ func TestRunBackupCLIOnlineWALAndTamperRejection(t *testing.T) {
 	}
 	res, err := audit.NewLogger(snapSt, nil).VerifyChain(context.Background())
 	_ = snapSt.Close()
-	if err != nil || !res.Valid || res.TotalEvents != 4 {
-		t.Fatalf("expected 4 valid events in overwritten backup, got err=%v res=%+v", err, res)
+	if err != nil || !res.Valid || res.TotalEvents != 6 { // with one for the first backup, and one for the refused one
+		t.Fatalf("expected 6 valid events in overwritten backup, got err=%v res=%+v", err, res)
 	}
 
 	// 4. Tamper with the source DB audit log: backup must fail verification and discard the corrupt output.
