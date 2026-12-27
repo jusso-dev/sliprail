@@ -82,7 +82,7 @@ sudo systemctl restart sliprail
 
 Sliprail tells guacd to check the host's certificate and to use Network Level Authentication. Windows creates its own remote desktop certificate by default, and guacd refuses it. Issue one from your certificate authority instead, for server authentication and for the name that you enter as the target's host.
 
-**With Active Directory Certificate Services**, one group policy does this for all hosts: **Server authentication certificate template**, under **Computer Configuration** > **Administrative Templates** > **Windows Components** > **Remote Desktop Services** > **Remote Desktop Session Host** > **Security**. Give the template the same name and display name, or the hosts [renew their certificates twice a day](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/remote-desktop-server-certificates-renewed).
+**With Active Directory Certificate Services**, one group policy does this for all hosts: **Server authentication certificate template**, under Computer Configuration > Administrative Templates > Windows Components > Remote Desktop Services > Remote Desktop Session Host > Security. Give the template the same name and display name, or the hosts [renew their certificates twice a day](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/remote-desktop-server-certificates-renewed).
 
 **For a single host**, import the certificate with its private key into the **Personal** store of the computer (`certlm.msc`). Then tell Remote Desktop to use it. Run this as an administrator in Windows PowerShell, because PowerShell 7 does not have the second command:
 

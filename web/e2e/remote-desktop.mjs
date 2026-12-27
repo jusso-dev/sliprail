@@ -77,6 +77,15 @@ const corners = (page) =>
 /** Whether the empty desktop is on the page. Pictures can be compressed, so nearly the right colour is enough. */
 const showsDesktop = async (page) => (await corners(page)).some(([, , ...got]) => COLOUR.every((part, i) => Math.abs(part - got[i]) < 24));
 
+async function endSession(target) {
+  await operator.getByRole('button', { name: 'End session' }).click();
+  await operator.getByRole('dialog').getByRole('button', { name: 'End session' }).click();
+  return until('the recording is sealed', async () => {
+    const found = await sessionOf(target);
+    return found?.recording_sha256 && found;
+  });
+}
+
 async function waitForDesktop(page, name) {
   try {
     await until('the desktop is shown', () => showsDesktop(page), 40);
@@ -110,13 +119,7 @@ test('a real desktop opens, takes the keyboard, and can be played back', async (
   await operator.keyboard.type(`touch ${RDP_TYPED_FILE}\n`, { delay: 40 });
   await until('the keys arrive', () => stat(RDP_TYPED_FILE).then(() => true, () => false));
   await operator.screenshot({ path: path.join(shots, 'real-desktop-live.png') });
-  await operator.getByRole('button', { name: 'End session' }).click();
-  await operator.getByRole('dialog').getByRole('button', { name: 'End session' }).click();
-
-  const session = await until('the recording is sealed', async () => {
-    const found = await sessionOf(target);
-    return found?.recording_sha256 && found;
-  });
+  const session = await endSession(target);
   assert.equal(session.status, 'ended');
 
   await admin.goto(`${url}/?tab=sessions`);
@@ -184,6 +187,7 @@ test('if guacd restarts, the person reads it, and can open the desktop again', {
   await operator.goto(`${url}/?tab=requests`);
   await operator.getByRole('row', { name: /Use desktop-3/ }).getByRole('button', { name: 'Open desktop' }).click();
   await waitForDesktop(operator, 'desktop-3-again');
+  await endSession(target); // guacd can read a recording while it writes it, and the script looks at them all after this
 });
 
 test('no page raised an error', () => assert.deepEqual(pageErrors, []));
