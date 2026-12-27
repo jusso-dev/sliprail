@@ -1,0 +1,35 @@
+[Unit]
+Description=Back up Sliprail
+Documentation=https://github.com/jusso-dev/sliprail/blob/main/docs/operations.md
+
+[Service]
+Type=oneshot
+User=sliprail
+Group=sliprail
+ExecStart=/usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env backup --to /var/backups/sliprail --keep 14
+
+# It needs no network, and can write only to these two folders. SQLite puts its working files beside the database.
+UMask=0077
+PrivateNetwork=true
+ReadWritePaths=/var/lib/sliprail /var/backups/sliprail
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+Nice=10
+IOSchedulingClass=idle

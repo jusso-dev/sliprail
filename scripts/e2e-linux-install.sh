@@ -88,13 +88,14 @@ echo "session $SESSION: $STATUS, $COMMANDS commands"
 sudo ls -la /var/lib/sliprail /var/lib/sliprail/recordings
 
 say "Back up, check the backup, and restore it"
-sudo install -d -o sliprail -g sliprail -m 0700 /backup
-sudo -u sliprail cp -R /var/lib/sliprail/recordings /backup/recordings
-on_server() { sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env "$@"; }
-BACKUP=$(block docs/operations.md "### Restore" 1 | grep -o '/backup/sliprail-[0-9-]*\.db')
-guide docs/operations.md "**With systemd**" 1
-on_server backup --out "$BACKUP"
-on_server restore-check --db "$BACKUP" --recordings-dir /backup/recordings --require-vault-key
+guide docs/operations.md "**With systemd**, run each command" 1 | tail -1
+guide docs/operations.md "**With systemd**, this backs up" 1
+[[ "$(systemctl show -p Result --value sliprail-backup.service)" == success ]]
+systemctl list-timers --no-pager sliprail-backup.timer
+sudo journalctl -u sliprail-backup --no-pager | tail -5
+sudo ls -la /var/backups/sliprail /var/backups/sliprail/recordings
+COPY=$(sudo find /var/backups/sliprail -name 'sliprail-*Z.db' | sort | tail -1)
+sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env restore-check --db "$COPY" --recordings-dir /var/backups/sliprail/recordings --require-vault-key
 api POST credentials '{"name": "added after the backup", "provider": "local", "kind": "ssh_password", "username": "x", "password": "not-in-the-backup"}' >/dev/null
 guide docs/operations.md "### Restore" 1
 ready

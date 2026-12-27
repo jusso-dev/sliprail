@@ -5,46 +5,56 @@ The commands here need the settings of the server, such as the path of the datab
 **With systemd**, run each command as the `sliprail` user, and put `--env-file` before it:
 
 ```sh
-sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env backup --out /backup/sliprail.db
+sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor
 ```
 
 **With Docker Compose**, the container already has the settings:
 
 ```sh
-docker compose exec sliprail sliprail backup --overwrite --out /data/backup/sliprail.db
+docker compose exec sliprail sliprail doctor
 ```
 
 The examples below leave that first part out. The [command line guide](cli.md) lists every command.
 
 ## Back up
 
-Back up these:
+`sliprail backup --to <folder>` copies the database and the recordings while the server is running, and checks the audit log in the copy. Each run adds a copy of the database and the recordings that are new. The folder keeps the last 14 copies of the database, or as many as `--keep` says, and every recording that one of them needs. So a recording that you delete on the server leaves the backup 14 runs later.
 
-| What | How |
-| --- | --- |
-| The database | `sliprail backup --out /backup/sliprail-$(date +%F).db` |
-| The recordings | Copy `/var/lib/sliprail/recordings`, or `/data/recordings` in the container, once before the database and once after it. They are encrypted, and only the database and the vault key together open them |
-| The vault key and audit key | Once, to somewhere other than the backups |
-| The SSH host key | Copy `bastion_host_ed25519` from the same folder as the database, once. Without it, the SSH clients of your people warn that the server has changed |
-
-`sliprail backup` works while the server is running, and checks the audit log in the copy. Do not copy the database file itself while the server is running, because the copy can be incomplete. The `sliprail` user must be able to write to the backup folder.
-
-With Docker Compose, copy the backup and the recordings out of the container, and then off the server:
+**With systemd**, this backs up every night at 2 am:
 
 ```sh
-mkdir -p backup/recordings
-docker compose cp sliprail:/data/recordings/. ./backup/recordings
-docker compose exec sliprail sliprail backup --overwrite --out /data/backup/sliprail.db
-docker compose cp sliprail:/data/backup/. ./backup
-docker compose cp sliprail:/data/recordings/. ./backup/recordings
+sudo install -d -o sliprail -g sliprail -m 0700 /var/backups/sliprail
+sudo install -m 0644 deploy/systemd/sliprail-backup.service deploy/systemd/sliprail-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sliprail-backup.timer
+sudo systemctl start sliprail-backup.service   # the first one now
 ```
 
-The recordings are copied twice on purpose. A recording can be encrypted while the backup runs, and then only the copy from before the database fits to it.
+If a backup fails, `systemctl --failed` lists `sliprail-backup.service`. Watch for that in your monitoring.
+
+**With Docker Compose**, run this every night, for example with `cron`. It writes to the data volume first, and then copies that out of the container:
+
+```sh
+docker compose exec -T sliprail sliprail backup --to /data/backup
+rm -rf backup.new
+docker compose cp sliprail:/data/backup ./backup.new &&
+  { [ ! -d backup ] || [ -e "backup.new/$(ls backup | grep 'Z\.db$' | tail -1)" ]; } &&
+  rm -rf backup && mv backup.new backup
+```
+
+The new copy replaces the last one only if it is complete and still has the newest backup from before. So a server that lost its data does not take the backups with it.
+
+Then copy the folder off the server with your usual backup tool. A copy on the same disk does not help if the disk is gone.
+
+Two things are not in that folder, because it would be worth more to a thief with them. Keep each of them once, somewhere else:
+
+- **The vault key and the audit key.** Without the vault key, nobody can open the credentials in the backup, or the recordings that are encrypted. A remote desktop recording is encrypted when the session ends, so a session that is still open during a backup is in the next one.
+- **The SSH host key**, `bastion_host_ed25519`, from the folder of the database. Without it, the SSH clients of your people warn that the server has changed.
 
 Check that a backup can really be restored, for example each month:
 
 ```sh
-sliprail restore-check --db /backup/sliprail-2026-12-26.db --recordings-dir /backup/recordings --require-vault-key
+sliprail restore-check --db /var/backups/sliprail/<newest copy>.db --recordings-dir /var/backups/sliprail/recordings --require-vault-key
 ```
 
 This checks the database, opens every stored credential with the vault key, and compares each recording with its SHA-256. It changes nothing.
@@ -58,9 +68,8 @@ With systemd:
 ```sh
 sudo systemctl stop sliprail
 sudo rm -f /var/lib/sliprail/sliprail.db-wal /var/lib/sliprail/sliprail.db-shm
-sudo install -o sliprail -g sliprail -m 0600 /backup/sliprail-2026-12-26.db /var/lib/sliprail/sliprail.db
-sudo cp -R /backup/recordings/. /var/lib/sliprail/recordings/
-sudo chown -R sliprail:sliprail /var/lib/sliprail/recordings
+sudo install -o sliprail -g sliprail -m 0600 "$(sudo find /var/backups/sliprail -name 'sliprail-*Z.db' | sort | tail -1)" /var/lib/sliprail/sliprail.db
+sudo -u sliprail cp -Rn /var/backups/sliprail/recordings/. /var/lib/sliprail/recordings/   # a recording that is still there can be longer
 sudo systemctl start sliprail
 ```
 
@@ -69,10 +78,13 @@ With Docker Compose, from the folder that has `backup`:
 ```sh
 docker compose stop sliprail
 docker compose run --rm -T --entrypoint sh sliprail \
-  -c 'rm -f /data/sliprail.db-wal /data/sliprail.db-shm && cat > /data/sliprail.db' < backup/sliprail.db
-tar -C backup/recordings -cf - . | docker compose run --rm -T --entrypoint tar sliprail -C /data/recordings -xf -
+  -c 'rm -f /data/sliprail.db-wal /data/sliprail.db-shm && cat > /data/sliprail.db' < "$(ls backup/sliprail-*Z.db | tail -1)"
+tar -C backup -cf - . | docker compose run --rm -T --entrypoint sh sliprail -c 'mkdir -p /data/backup && tar -C /data/backup -xf - &&
+  cd /data/backup/recordings && for f in *; do [ -e "/data/recordings/$f" ] || cp -p "$f" /data/recordings/; done'
 docker compose start sliprail
 ```
+
+This restores the newest copy. The names of the others have the time of each in UTC, such as `sliprail-2026-12-26T150312Z.db`.
 
 Then run `sliprail doctor`.
 

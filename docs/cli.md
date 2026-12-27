@@ -134,8 +134,9 @@ sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor --strict
 ```sh
 sliprail doctor --db ./data/sliprail.db --strict
 sliprail db-stats --db ./data/sliprail.db
-sliprail backup --db ./data/sliprail.db --out ./backups/sliprail.db
-sliprail restore-check --db ./backups/sliprail.db --recordings-dir ./data/recordings --vault-key-file ./data/vault.key --require-vault-key
+sliprail backup --to ./backups                        # the database and the recordings
+sliprail backup --out ./sliprail.db                   # only the database
+sliprail restore-check --db ./sliprail.db --recordings-dir ./data/recordings --vault-key-file ./data/vault.key --require-vault-key
 sliprail prune-recordings --db ./data/sliprail.db --older-than-days 90 --dry-run
 sliprail rotate-vault-key --db ./data/sliprail.db   # from SLIPRAIL_VAULT_KEY to SLIPRAIL_NEW_VAULT_KEY
 sliprail encrypt-recordings --db ./data/sliprail.db --vault-key-file ./data/vault.key   # those from earlier versions

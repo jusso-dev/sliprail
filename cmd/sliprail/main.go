@@ -1,10 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"flag"
@@ -585,68 +586,28 @@ func runRotateVaultKey(args []string) int {
 
 func runBackup(args []string) int {
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
-	dbPath := fs.String("db", os.Getenv("SLIPRAIL_DB_PATH"), "Path to source Sliprail SQLite database (default: SLIPRAIL_DB_PATH)")
-	outPath := fs.String("out", "", "Output path for consistent SQLite backup file")
-	overwrite := fs.Bool("overwrite", false, "Atomically replace output file if it already exists")
-	hmacEnv := fs.String("hmac-key-env", "SLIPRAIL_AUDIT_HMAC_KEY", "Environment variable holding optional base64 HMAC key for verification")
-	asJSON := fs.Bool("json", false, "Output backup and verification summary as JSON")
+	dbPath := fs.String("db", os.Getenv("SLIPRAIL_DB_PATH"), "Path to the database (default: SLIPRAIL_DB_PATH)")
+	folder := fs.String("to", "", "Folder to back up the database and the recordings to. Each run adds a copy of the database and the new recordings")
+	keep := fs.Int("keep", 14, "With --to, how many copies of the database to keep")
+	recordingsDir := fs.String("recordings-dir", os.Getenv("SLIPRAIL_RECORDINGS_DIR"), "With --to, the recordings folder (default: SLIPRAIL_RECORDINGS_DIR, or recordings beside the database)")
+	outPath := fs.String("out", "", "File to back up only the database to")
+	overwrite := fs.Bool("overwrite", false, "With --out, replace the file if it exists")
+	hmacEnv := fs.String("hmac-key-env", "SLIPRAIL_AUDIT_HMAC_KEY", "Environment variable that holds the key of the audit log, if it has one")
+	asJSON := fs.Bool("json", false, "Print the result as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	src := strings.TrimSpace(*dbPath)
-	dst := strings.TrimSpace(*outPath)
-	if src == "" || dst == "" {
-		fmt.Fprintln(os.Stderr, "both --db and --out are required")
+	src, dst, to := strings.TrimSpace(*dbPath), strings.TrimSpace(*outPath), strings.TrimSpace(*folder)
+	if src == "" || (dst == "") == (to == "") {
+		fmt.Fprintln(os.Stderr, "backup needs the database (--db) and either a folder (--to) or a file (--out)")
 		return 2
 	}
-
 	absSrc, err := filepath.Abs(src)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resolve --db path: %v\n", err)
 		return 2
 	}
-	absDst, err := filepath.Abs(dst)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "resolve --out path: %v\n", err)
-		return 2
-	}
-	if absSrc == absDst {
-		fmt.Fprintln(os.Stderr, "--out must differ from --db")
-		return 2
-	}
-	srcInfo, srcStatErr := os.Lstat(absSrc)
-	if srcStatErr != nil {
-		fmt.Fprintf(os.Stderr, "stat source database: %v\n", srcStatErr)
-		return 1
-	}
-	if !srcInfo.Mode().IsRegular() {
-		fmt.Fprintf(os.Stderr, "source database must be a regular file (not a symlink or directory): %s\n", absSrc)
-		return 1
-	}
-	if fi, statErr := os.Lstat(absDst); statErr == nil {
-		if os.SameFile(srcInfo, fi) {
-			fmt.Fprintln(os.Stderr, "--out must differ from --db")
-			return 2
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			fmt.Fprintf(os.Stderr, "refusing to write backup over symlink destination: %s\n", absDst)
-			return 1
-		}
-		if fi.IsDir() {
-			fmt.Fprintf(os.Stderr, "backup destination is a directory: %s\n", absDst)
-			return 1
-		}
-		if !fi.Mode().IsRegular() {
-			fmt.Fprintf(os.Stderr, "refusing to write backup over non-regular destination: %s\n", absDst)
-			return 1
-		}
-		if !*overwrite {
-			fmt.Fprintf(os.Stderr, "backup destination already exists (use --overwrite to replace): %s\n", absDst)
-			return 1
-		}
-	}
-
 	var hmacKey []byte
 	if envName := strings.TrimSpace(*hmacEnv); envName != "" {
 		if raw := strings.TrimSpace(os.Getenv(envName)); raw != "" {
@@ -659,97 +620,28 @@ func runBackup(args []string) int {
 			defer vault.ZeroBytes(hmacKey)
 		}
 	}
+	if to != "" {
+		recordings := cmp.Or(strings.TrimSpace(*recordingsDir), filepath.Join(filepath.Dir(absSrc), "recordings"))
+		return runBackupToFolder(absSrc, recordings, to, *keep, hmacKey, *asJSON)
+	}
 
-	// Read only: this program can be newer than the server that still uses the database, and must not update it.
-	st, err := store.OpenForBackup(absSrc)
+	absDst, err := filepath.Abs(dst)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "open source database: %v\n", err)
-		return 1
+		fmt.Fprintf(os.Stderr, "resolve --out path: %v\n", err)
+		return 2
 	}
-	defer st.Close()
-
-	outDir := filepath.Dir(absDst)
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		fmt.Fprintf(os.Stderr, "create output directory: %v\n", err)
-		return 1
+	if absSrc == absDst {
+		fmt.Fprintln(os.Stderr, "--out must differ from --db")
+		return 2
 	}
-	randSuffix := make([]byte, 16)
-	if _, err := rand.Read(randSuffix); err != nil {
-		fmt.Fprintf(os.Stderr, "generate backup temp suffix: %v\n", err)
-		return 1
-	}
-	tmpPath := filepath.Join(outDir, fmt.Sprintf(".sliprail-backup-%s.tmp", hex.EncodeToString(randSuffix)))
-	defer func() {
-		if tmpPath != "" {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	ctx := context.Background()
-	if err := st.BackupTo(ctx, tmpPath); err != nil {
-		fmt.Fprintf(os.Stderr, "create backup: %v\n", err)
-		if strings.Contains(err.Error(), "readonly") {
-			fmt.Fprintf(os.Stderr, "SQLite must be able to write its working files beside the database. Run this as the user that owns %s.\n", filepath.Dir(absSrc))
-		}
-		return 1
-	}
-
-	// Verify cryptographic audit chain integrity on the immutable snapshot before placing it at the target path.
-	snapSt, err := store.OpenSnapshotReadOnly(tmpPath)
+	verified, sizeBytes, err := backupDatabase(context.Background(), absSrc, absDst, *overwrite, hmacKey)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "open backup snapshot for verification: %v\n", err)
-		return 1
-	}
-	verifyRes, verifyErr := audit.NewLogger(snapSt, hmacKey).VerifyChain(ctx)
-	_ = snapSt.Close()
-	if verifyErr != nil {
-		fmt.Fprintf(os.Stderr, "verify backup audit chain: %v\n", verifyErr)
-		return 1
-	}
-	if !verifyRes.Valid {
-		fmt.Fprintf(os.Stderr, "FAILED: backup audit chain invalid at seq %d: %s (backup discarded)\n", verifyRes.BrokenAtSeq, verifyRes.Error)
-		return 1
-	}
-
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		fmt.Fprintf(os.Stderr, "restrict backup file permissions: %v\n", err)
-		return 1
-	}
-	if !*overwrite {
-		if linkErr := os.Link(tmpPath, absDst); linkErr != nil {
-			if errors.Is(linkErr, os.ErrExist) {
-				fmt.Fprintf(os.Stderr, "backup destination already exists (use --overwrite to replace): %s\n", absDst)
-			} else {
-				fmt.Fprintf(os.Stderr, "finalise backup file: %v\n", linkErr)
-			}
-			return 1
+		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errSameFile) {
+			return 2
 		}
-		_ = os.Remove(tmpPath)
-		tmpPath = ""
-	} else {
-		if fi, statErr := os.Lstat(absDst); statErr == nil {
-			if os.SameFile(srcInfo, fi) {
-				fmt.Fprintln(os.Stderr, "--out must differ from --db")
-				return 1
-			}
-			if !fi.Mode().IsRegular() {
-				fmt.Fprintf(os.Stderr, "refusing to write backup over symlink or non-regular destination: %s\n", absDst)
-				return 1
-			}
-		}
-		if err := os.Rename(tmpPath, absDst); err != nil {
-			fmt.Fprintf(os.Stderr, "finalise backup file: %v\n", err)
-			return 1
-		}
-		tmpPath = ""
+		return 1
 	}
-
-	info, err := os.Lstat(absDst)
-	var sizeBytes int64
-	if err == nil {
-		sizeBytes = info.Size()
-	}
-
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -758,13 +650,103 @@ func runBackup(args []string) int {
 			"source_db":  absSrc,
 			"backup_db":  absDst,
 			"size_bytes": sizeBytes,
-			"audit":      verifyRes,
+			"audit":      verified,
 		})
 	} else {
-		fmt.Printf("OK: hot backup written to %s (%d bytes); audit chain verified (%d events, head=%s, hmac=%v)\n",
-			absDst, sizeBytes, verifyRes.TotalEvents, verifyRes.HeadHash, verifyRes.HMACChecked)
+		fmt.Printf("OK: backed up the database to %s (%d bytes). Its audit log is intact (%d events, latest hash %s, signed: %v)\n",
+			absDst, sizeBytes, verified.TotalEvents, verified.HeadHash, verified.HMACChecked)
 	}
 	return 0
+}
+
+var errSameFile = errors.New("--out must differ from --db")
+
+// backupDatabase copies a database that can be in use, and checks the audit log in the copy before that gets its name.
+func backupDatabase(ctx context.Context, absSrc, absDst string, overwrite bool, hmacKey []byte) (verified audit.VerificationResult, sizeBytes int64, err error) {
+	srcInfo, err := os.Lstat(absSrc)
+	if err != nil {
+		return verified, 0, fmt.Errorf("stat source database: %w", err)
+	}
+	if !srcInfo.Mode().IsRegular() {
+		return verified, 0, fmt.Errorf("source database must be a regular file (not a symlink or directory): %s", absSrc)
+	}
+	checkDestination := func() error {
+		fi, err := os.Lstat(absDst)
+		switch {
+		case err != nil:
+			return nil // there is nothing yet
+		case os.SameFile(srcInfo, fi):
+			return errSameFile
+		case fi.Mode()&os.ModeSymlink != 0:
+			return fmt.Errorf("refusing to write backup over symlink destination: %s", absDst)
+		case fi.IsDir():
+			return fmt.Errorf("backup destination is a directory: %s", absDst)
+		case !fi.Mode().IsRegular():
+			return fmt.Errorf("refusing to write backup over non-regular destination: %s", absDst)
+		case !overwrite:
+			return fmt.Errorf("backup destination already exists (use --overwrite to replace): %s", absDst)
+		}
+		return nil
+	}
+	if err := checkDestination(); err != nil {
+		return verified, 0, err
+	}
+
+	// Read only: this program can be newer than the server that still uses the database, and must not update it.
+	st, err := store.OpenForBackup(absSrc)
+	if err != nil {
+		return verified, 0, fmt.Errorf("open source database: %w", err)
+	}
+	defer st.Close()
+
+	outDir := filepath.Dir(absDst)
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
+		return verified, 0, fmt.Errorf("create output directory: %w", err)
+	}
+	tmpPath := filepath.Join(outDir, ".sliprail-backup-"+rand.Text()+".tmp")
+	defer os.Remove(tmpPath)
+	if err := st.BackupTo(ctx, tmpPath); err != nil {
+		err = fmt.Errorf("create backup: %w", err)
+		if strings.Contains(err.Error(), "readonly") {
+			err = fmt.Errorf("%w\nSQLite must be able to write its working files beside the database. Run this as the user that owns %s.", err, filepath.Dir(absSrc))
+		}
+		return verified, 0, err
+	}
+
+	snapshot, err := store.OpenSnapshotReadOnly(tmpPath)
+	if err != nil {
+		return verified, 0, fmt.Errorf("open backup snapshot for verification: %w", err)
+	}
+	verified, err = audit.NewLogger(snapshot, hmacKey).VerifyChain(ctx)
+	_ = snapshot.Close()
+	if err != nil {
+		return verified, 0, fmt.Errorf("verify backup audit chain: %w", err)
+	}
+	if !verified.Valid {
+		return verified, 0, fmt.Errorf("FAILED: backup audit chain invalid at seq %d: %s (backup discarded)", verified.BrokenAtSeq, verified.Error)
+	}
+
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		return verified, 0, fmt.Errorf("restrict backup file permissions: %w", err)
+	}
+	if !overwrite {
+		if err := os.Link(tmpPath, absDst); errors.Is(err, os.ErrExist) {
+			return verified, 0, fmt.Errorf("backup destination already exists (use --overwrite to replace): %s", absDst)
+		} else if err != nil {
+			return verified, 0, fmt.Errorf("finalise backup file: %w", err)
+		}
+	} else {
+		if err := checkDestination(); err != nil { // again, because the copy can have taken a while
+			return verified, 0, err
+		}
+		if err := os.Rename(tmpPath, absDst); err != nil {
+			return verified, 0, fmt.Errorf("finalise backup file: %w", err)
+		}
+	}
+	if info, err := os.Lstat(absDst); err == nil {
+		sizeBytes = info.Size()
+	}
+	return verified, sizeBytes, nil
 }
 
 func runPruneRecordings(args []string) int {

@@ -2995,7 +2995,7 @@ _sliprail() {
     'transcript:Render ANSI-stripped plain-text session transcript'
     'rotate-vault-key:Re-encrypt local vault with a new master key'
     'encrypt-recordings:Encrypt the recordings from earlier versions'
-    'backup:Create verified online SQLite hot backup'
+    'backup:Back up the database and the recordings'
     'restore-check:Verify disaster-recovery backup recoverability'
     'prune-recordings:Prune expired recordings under retention policy'
     'recover-admin:Restore administrator access when nobody can sign in'
