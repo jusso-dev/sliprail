@@ -74,10 +74,22 @@ func runBackupToFolder(db, recordings, folder string, keep int, hmacKey []byte, 
 		_ = enc.Encode(res)
 		return min(len(res.Problems), 1)
 	}
-	fmt.Printf("Backed up to %s: the database, with an intact audit log (%d events), and %d recordings, %d of them new or changed (%d bytes).\n",
-		res.Database, res.Audit.TotalEvents, res.Recordings, res.RecordingsNew, res.RecordingsBytes)
-	fmt.Printf("The folder has %d copies of the database now. Deleted: %d old copies, and %d recordings that no copy needs any more.\n", res.CopiesKept, res.CopiesDeleted, res.RecordingsGone)
+	fmt.Printf("Backed up to %s: the database, with an intact audit log (%s), and %s, %d of them new or changed (%d bytes).\n",
+		res.Database, count(res.Audit.TotalEvents, "event"), count(res.Recordings, "recording"), res.RecordingsNew, res.RecordingsBytes)
+	copies := "copies"
+	if res.CopiesKept == 1 {
+		copies = "copy"
+	}
+	fmt.Printf("The folder has %d %s of the database now. Deleted: %d old, and %s that no copy needs any more.\n", res.CopiesKept, copies, res.CopiesDeleted, count(res.RecordingsGone, "recording"))
 	return min(len(res.Problems), 1)
+}
+
+// count writes a number with a word, such as "1 event" or "2 events".
+func count[N int | int64](n N, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }
 
 func (b folderBackup) run(ctx context.Context) (res folderBackupResult, err error) {

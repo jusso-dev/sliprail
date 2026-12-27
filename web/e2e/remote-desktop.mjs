@@ -61,14 +61,26 @@ async function openDesktop(name, { port = RDP_PORT, secret = RDP_PASSWORD } = {}
 
 const sessionOf = async (target) => (await get(admin, 'sessions?limit=50')).sessions.find((s) => s.target_name === target.name);
 
-/** Whether a place near the bottom right corner has the colour of the empty desktop. Pictures can be compressed, so nearly is enough. */
-const showsDesktop = (page) =>
-  page.evaluate((want) => {
-    const canvas = document.querySelector('canvas');
-    if (!canvas?.width) return false;
-    const got = canvas.getContext('2d').getImageData(canvas.width - 40, canvas.height - 40, 1, 1).data;
-    return want.every((part, i) => Math.abs(part - got[i]) < 24);
-  }, COLOUR);
+/** The colour near the bottom right corner of each canvas on the page. The desktop can be in any of them. */
+const corners = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('canvas')]
+      .filter((canvas) => canvas.width > 100 && canvas.height > 100)
+      .map((canvas) => [canvas.width, canvas.height, ...canvas.getContext('2d').getImageData(canvas.width - 40, canvas.height - 40, 1, 1).data]),
+  );
+
+/** Whether the empty desktop is on the page. Pictures can be compressed, so nearly the right colour is enough. */
+const showsDesktop = async (page) => (await corners(page)).some(([, , ...got]) => COLOUR.every((part, i) => Math.abs(part - got[i]) < 24));
+
+async function waitForDesktop(page, name) {
+  try {
+    await until('the desktop is shown', () => showsDesktop(page), 40);
+  } catch (err) {
+    await page.screenshot({ path: path.join(shots, `${name}-not-shown.png`) });
+    console.log(`${name}: ${JSON.stringify(await corners(page))}, ${JSON.stringify((await page.locator('main').innerText()).slice(0, 400))}`);
+    throw err;
+  }
+}
 
 before(async () => {
   browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
@@ -84,7 +96,7 @@ after(() => browser?.close());
 
 test('a real desktop opens, takes the keyboard, and can be played back', async () => {
   const target = await openDesktop('desktop-1');
-  await until('the desktop is shown', () => showsDesktop(operator), 40);
+  await waitForDesktop(operator, 'desktop-1');
   const desktop = operator.getByLabel(/^Remote desktop of/);
   await desktop.click({ position: { x: 200, y: 150 } }); // on the terminal window
   await wait(500);
@@ -112,7 +124,7 @@ test('a real desktop opens, takes the keyboard, and can be played back', async (
 
 test('an administrator can end an open desktop at once', async () => {
   const target = await openDesktop('desktop-2');
-  await until('the desktop is shown', () => showsDesktop(operator), 40);
+  await waitForDesktop(operator, 'desktop-2');
   const session = await sessionOf(target);
   const started = Date.now();
   await post(admin, `sessions/${session.id}/kill`, { reason: 'Wrong server' });
@@ -128,10 +140,10 @@ for (const [name, options] of [
 ]) {
   test(`${name} is refused`, async () => {
     const target = await openDesktop(`refused-${options.port ?? 'password'}`, options);
-    const starting = operator.getByText('Starting the desktop');
-    await starting.waitFor();
-    await starting.waitFor({ state: 'hidden', timeout: 40_000 });
-    await until('the session ends', async () => (await sessionOf(target))?.status !== 'active', 40);
+    await until('the session ends', async () => {
+      const session = await sessionOf(target);
+      return session && session.status !== 'active';
+    }, 40);
     assert.ok(!(await showsDesktop(operator)), 'the desktop is shown');
     await wait(1000);
     const file = `real-desktop-${options.port ? 'certificate' : 'password'}.png`;

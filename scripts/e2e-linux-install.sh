@@ -107,6 +107,30 @@ as adam login --server "$URL" --email adam@example.com.au
 as adam transcript --session "$SESSION" --out "$TLS/transcript"
 grep -q sum-42 "$TLS/transcript" # so the recording can still be opened
 
+say "Upgrade, change the vault key, and delete old recordings"
+on_server() { sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env "$@"; }
+still_works() { # the credential and the earlier recording can still be opened, and a new session is recorded
+  printf 'echo sum-$((40+3))\nexit\n' | as olga ssh --grant "$REQUEST" | grep -q sum-43
+  as adam transcript --session "$SESSION" --out "$TLS/again"
+  grep -q sum-42 "$TLS/again"
+}
+sudo install -m 0755 bin/sliprail /usr/local/bin/sliprail # while it runs
+sudo systemctl restart sliprail
+ready
+still_works
+# As docs/operations.md says under "Change the vault key".
+sudo systemctl start sliprail-backup.service
+sudo systemctl stop sliprail
+NEW_KEY=$(openssl rand -base64 32)
+echo "SLIPRAIL_NEW_VAULT_KEY=$NEW_KEY" | sudo tee -a /etc/sliprail/sliprail.env >/dev/null
+on_server rotate-vault-key
+sudo sed -i -e "s|^SLIPRAIL_VAULT_KEY=.*|SLIPRAIL_VAULT_KEY=$NEW_KEY|" -e '/^SLIPRAIL_NEW_VAULT_KEY=/d' /etc/sliprail/sliprail.env
+sudo systemctl start sliprail
+ready
+still_works
+on_server prune-recordings --older-than-days 365 --dry-run
+on_server verify-audit --db /var/lib/sliprail/sliprail.db
+
 say "Stop it"
 time sudo systemctl stop sliprail
 [[ "$(systemctl show -p Result --value sliprail)" == success ]]
