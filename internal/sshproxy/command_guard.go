@@ -534,7 +534,22 @@ func (g *CommandGuard) atEndOfInput() (lineOpen, program bool) {
 	defer p.mu.Unlock()
 	// The line must still be where it began. Otherwise the last key can only look as if it was there, as in "Delete it? Y/n: y". The
 	// prompt of a shell to the left of it says enough, also if it is another one than before, as after cd.
-	return p.started && p.line.String() != "" && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+	return p.started && p.line.String() != "" && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+}
+
+// shellWaits reports whether a shell waits at its prompt, with nothing after it. A shell without a line editor has got the line, but does
+// not show it again. If another program has taken the line, Enter only gives another prompt.
+func (p *CommandParser) shellWaits() bool {
+	if p.screen.fullScreen || p.sensitive {
+		return false
+	}
+	at := p.screen.cursor().before
+	if p.prompts.knows(at) || p.prompts.endsWithLast(at) {
+		return true
+	}
+	// A script of a single line arrives before the first prompt, which nobody has used yet.
+	prompt, ok := afterLine(at, []rune(squeeze(p.line.String())))
+	return ok && looksLikePrompt(prompt) && hasName(prompt) && p.prompts.provesShell(prompt)
 }
 
 // isAnswering reports whether an answer such as "y" was typed at a question or a prompt. Otherwise a slow program can be running that has

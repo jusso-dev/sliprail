@@ -2,6 +2,7 @@ package sshproxy_test
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,6 +53,25 @@ func TestLongLastLineRunsOnce(t *testing.T) {
 				out, _ := n.pipeInto(fmt.Sprintf("%s\necho %s >> %s", before, strings.Repeat("x", 110), file))
 				if raw, _ := os.ReadFile(file); strings.Count(string(raw), "\n") != 1 {
 					t.Errorf("it ran %d times:\n%s", strings.Count(string(raw), "\n"), out)
+				}
+			})
+		}
+	}
+}
+
+// printf 'true\necho done' | ssh: the last line runs, in any shell and whatever ran before it.
+func TestShortLastLineRunsOnce(t *testing.T) {
+	for _, shell := range []string{"bash --noprofile --norc -i", "zsh -f -i", "dash -i"} {
+		for _, before := range []string{"", "true\n", "echo a\n", "sleep 0.7\n", "sleep 1.5\n", "true\ntrue\necho b\n"} {
+			t.Run(fmt.Sprintf("%s, %q", shell[:4], before), func(t *testing.T) {
+				t.Parallel()
+				file := fmt.Sprintf("/tmp/slp-last-%d", rand.Int())
+				t.Cleanup(func() { _ = os.Remove(file) })
+				host, port := startShellHost(t, "sh", "-c", "stty cols 120 rows 34; exec "+shell) // the size that Sliprail asks for
+				n := newNativeSSH(t, host, port, func(cfg *config.Config, _ *pam.TargetInput) { cfg.SSHIdleTimeout = 15 * time.Second })
+				out, _ := n.pipeInto(before + "echo x >> " + file)
+				if raw, _ := os.ReadFile(file); string(raw) != "x\n" {
+					t.Errorf("it ran %d times:\n%s", strings.Count(string(raw), "x"), out)
 				}
 			})
 		}
