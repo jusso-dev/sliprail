@@ -1,0 +1,17 @@
+.env
+.env.local
+node_modules/
+dist/
+target/
+*.log
+.DS_Store
+/bin/
+/data/
+/sliprail
+*.db
+*.db-shm
+*.db-wal
+web/dist/
+internal/webui/dist/assets/
+internal/webui/dist/index.html
+coverage.out

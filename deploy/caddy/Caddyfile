@@ -1,0 +1,45 @@
+# Sliprail Sovereign PAM Reverse Proxy Configuration (Caddy 2)
+# Replace pam.example.com.au with your organisation's onshore FQDN.
+# Pair with SLIPRAIL_TRUST_PROXY=true and SLIPRAIL_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+# so Sliprail strictly trusts X-Forwarded-For only from this loopback reverse proxy.
+
+pam.example.com.au {
+	# Restrict Prometheus metrics and internal RDP gateway redemption strictly to internal subnets.
+	@internal_only path /metrics /api/v1/rdp/internal/redeem
+	handle @internal_only {
+		@internal remote_ip 127.0.0.1 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+		handle @internal {
+			reverse_proxy 127.0.0.1:8080 {
+				header_up X-Real-IP {remote_host}
+				header_up X-Forwarded-Proto {scheme}
+			}
+		}
+		respond "Forbidden" 403
+	}
+
+	# Zero-latency streaming for WebSocket SSH/RDP terminal and live spectator sessions.
+	@ws path /api/v1/sessions/connect/* /api/v1/sessions/*/watch
+	handle @ws {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Main Sliprail API and embedded web console.
+	handle {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	encode zstd gzip
+}

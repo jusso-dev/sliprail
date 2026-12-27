@@ -1,0 +1,49 @@
+[Unit]
+Description=Sliprail Sovereign Just-in-Time PAM Control Plane
+Documentation=https://github.com/jusso-dev/sliprail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sliprail
+Group=sliprail
+WorkingDirectory=/var/lib/sliprail
+EnvironmentFile=/etc/sliprail/sliprail.env
+ExecStart=/usr/local/bin/sliprail serve
+Restart=on-failure
+RestartSec=5s
+# To end sessions, and to send or log the alerts that are waiting.
+TimeoutStopSec=45s
+KillSignal=SIGTERM
+
+# Sovereign host sandboxing and least-privilege filesystem restrictions.
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=true
+ReadWritePaths=/var/lib/sliprail
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sliprail
+
+[Install]
+WantedBy=multi-user.target

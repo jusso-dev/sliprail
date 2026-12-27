@@ -1,0 +1,1145 @@
+openapi: 3.1.0
+info:
+  title: Sliprail Sovereign PAM API
+  version: 0.1.0
+  summary: Self-hosted Australian-sovereign Just-in-Time Privileged Access Management and session recorder API.
+  description: |
+    Sliprail keeps privileged sessions, vaulted credentials, ephemeral OpenSSH user certificates,
+    asciicast/Guacamole session recordings, and hash-chained audit logs strictly onshore inside
+    the customer's own tenancy. Designed for ACSC Essential Eight (Restrict Administrative Privileges),
+    Australian ISM, APRA CPS 234, and Privacy Act APP 11 alignment.
+  contact:
+    name: Sliprail
+    url: https://github.com/jusso-dev/sliprail
+servers:
+  - url: http://localhost:8080
+    description: Local self-hosted Sliprail instance
+security:
+  - sessionCookie: []
+  - automationBearer: []
+tags:
+  - name: Health & Telemetry
+  - name: Authentication & MFA
+  - name: Dashboard & Freeze
+  - name: Targets
+  - name: Vault & SSH CA
+  - name: Access Requests
+  - name: Sessions & Forensics
+  - name: Command Policies
+  - name: Audit Ledger
+  - name: Compliance
+  - name: Users & Tokens
+  - name: Notifications
+  - name: RDP Gateway
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sliprail_session
+      description: HttpOnly SameSite=Lax browser or operator CLI session cookie.
+    automationBearer:
+      type: http
+      scheme: bearer
+      description: Read-only scoped automation API token (slp_...) with audit:read, compliance:read, inventory:read, or sessions:read.
+    metricsBearer:
+      type: http
+      scheme: bearer
+      description: Optional Prometheus scrape bearer token configured via SLIPRAIL_METRICS_TOKEN.
+    gatewaySecret:
+      type: apiKey
+      in: header
+      name: X-Sliprail-Gateway-Secret
+      description: Shared gateway secret configured via SLIPRAIL_RDP_GATEWAY_SECRET for internal RDP redemption and CLI ticket verification.
+paths:
+  /healthz:
+    get:
+      tags: [Health & Telemetry]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Process alive
+  /healthz/audit:
+    get:
+      tags: [Health & Telemetry]
+      summary: Tamper-evident audit chain and SIEM sink health probe
+      security: []
+      responses:
+        "200":
+          description: Audit chain valid
+        "503":
+          description: Audit chain integrity failure
+  /readyz:
+    get:
+      tags: [Health & Telemetry]
+      summary: Readiness probe verifying SQLite database connectivity
+      security: []
+      responses:
+        "200":
+          description: Ready to serve traffic
+  /metrics:
+    get:
+      tags: [Health & Telemetry]
+      summary: Prometheus OpenMetrics exposition (requires admin/auditor session or metrics bearer token)
+      security:
+        - sessionCookie: []
+        - metricsBearer: []
+      responses:
+        "200":
+          description: Prometheus text exposition
+  /api/v1/openapi.yaml:
+    get:
+      tags: [Health & Telemetry]
+      summary: Download this embedded OpenAPI 3.1 specification
+      responses:
+        "200":
+          description: OpenAPI YAML document
+  /api/v1/licences:
+    get:
+      tags: [Health & Telemetry]
+      summary: Licences and versions of the software and fonts inside Sliprail
+      responses:
+        "200":
+          description: Plain text
+
+  /api/v1/auth/config:
+    get:
+      tags: [Authentication & MFA]
+      summary: Public authentication and workspace bootstrap configuration
+      security: []
+      responses:
+        "200":
+          description: Bootstrap metadata
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication & MFA]
+      summary: Sign in with local Argon2id email/password and optional TOTP MFA code
+      security: []
+      responses:
+        "200":
+          description: Signed in with session cookie
+        "401":
+          description: Invalid credentials or MFA code required
+        "423":
+          description: Account locked due to repeated failed sign-in attempts
+        "429":
+          description: Rate limited
+  /api/v1/auth/demo:
+    post:
+      tags: [Authentication & MFA]
+      summary: Sign in as a seeded demo persona (only when SLIPRAIL_DEMO_MODE=true)
+      security: []
+      responses:
+        "200":
+          description: Signed in as demo persona
+        "403":
+          description: Demo authentication mode disabled
+        "423":
+          description: Demo account currently locked
+        "429":
+          description: Rate limited
+  /api/v1/auth/oidc/login:
+    get:
+      tags: [Authentication & MFA]
+      summary: Begin Microsoft Entra ID / OIDC Authorization Code + PKCE sign-in
+      security: []
+      responses:
+        "302":
+          description: Redirect to identity provider
+  /api/v1/auth/oidc/callback:
+    get:
+      tags: [Authentication & MFA]
+      summary: Complete OIDC callback, verify JWKS signature, tenant allowlist, and MFA AMR claims
+      security: []
+      responses:
+        "302":
+          description: Authenticated redirect to console
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication & MFA]
+      summary: Revoke current browser or CLI session cookie
+      responses:
+        "200":
+          description: Signed out
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication & MFA]
+      summary: Return currently authenticated principal profile
+      responses:
+        "200":
+          description: Authenticated user
+  /api/v1/auth/change-password:
+    post:
+      tags: [Authentication & MFA]
+      summary: Self-service local password change. It ends other sign-ins, and with `revoke_api_tokens` also the API tokens that you created
+      responses:
+        "200":
+          description: Password updated
+        "401":
+          description: Current password incorrect
+        "429":
+          description: Too many failed verification attempts (Retry-After header set)
+  /api/v1/auth/sessions:
+    get:
+      tags: [Authentication & MFA]
+      summary: List caller's own active browser and CLI sessions
+      responses:
+        "200":
+          description: Active sessions
+  /api/v1/auth/sessions/{id}:
+    delete:
+      tags: [Authentication & MFA]
+      summary: Revoke one of the caller's own active sessions
+      responses:
+        "200":
+          description: Session revoked
+  /api/v1/auth/mfa/enroll:
+    post:
+      tags: [Authentication & MFA]
+      summary: Generate RFC 6238 TOTP MFA enrolment secret and otpauth URI
+      responses:
+        "200":
+          description: Pending TOTP enrolment details
+  /api/v1/auth/mfa/confirm:
+    post:
+      tags: [Authentication & MFA]
+      summary: Confirm and enable TOTP MFA using a live 6-digit authenticator code
+      responses:
+        "200":
+          description: MFA enabled
+        "400":
+          description: Invalid or already-used TOTP code
+        "429":
+          description: Too many failed MFA verification attempts (Retry-After header set)
+  /api/v1/auth/mfa/disable:
+    post:
+      tags: [Authentication & MFA]
+      summary: Disable TOTP MFA after verifying a live 6-digit TOTP code (or admin recovery disable via user_id)
+      responses:
+        "200":
+          description: MFA disabled and updated target user returned
+        "400":
+          description: Invalid TOTP code, missing confirmation, or malformed JSON payload
+        "429":
+          description: Too many failed MFA verification attempts (Retry-After header set)
+
+  /api/v1/dashboard/summary:
+    get:
+      tags: [Dashboard & Freeze]
+      summary: Operational counts, storage usage, concurrency caps, and system status
+      responses:
+        "200":
+          description: Dashboard summary
+  /api/v1/dashboard/analytics:
+    get:
+      tags: [Dashboard & Freeze]
+      summary: Rolling N-day privileged access activity digest and approval SLA telemetry (compliance:read)
+      responses:
+        "200":
+          description: Analytics digest
+  /api/v1/system/freeze:
+    get:
+      tags: [Dashboard & Freeze]
+      summary: Inspect current emergency privileged-access freeze state
+      responses:
+        "200":
+          description: Freeze state
+    post:
+      tags: [Dashboard & Freeze]
+      summary: Activate emergency system-wide freeze with optional live session termination, SSH CA KRL revocation, and break-glass lockdown (admin)
+      responses:
+        "200":
+          description: Freeze activated
+  /api/v1/system/unfreeze:
+    post:
+      tags: [Dashboard & Freeze]
+      summary: Lift emergency system-wide freeze (admin)
+      responses:
+        "200":
+          description: Freeze lifted
+
+  /api/v1/targets:
+    get:
+      tags: [Targets]
+      summary: List managed privileged targets (inventory:read)
+      responses:
+        "200":
+          description: Target inventory
+    post:
+      tags: [Targets]
+      summary: Register a new privileged target (admin)
+      responses:
+        "201":
+          description: Target created
+  /api/v1/targets/export:
+    get:
+      tags: [Targets]
+      summary: Export secret-free declarative GitOps target inventory JSON (inventory:read)
+      responses:
+        "200":
+          description: Target export bundle
+  /api/v1/targets/import:
+    post:
+      tags: [Targets]
+      summary: Atomic declarative GitOps target import with optional ?dry_run=true preview (admin)
+      responses:
+        "200":
+          description: What was created and updated, with the old and new value of each setting, and the approvals that end
+        "409":
+          description: Someone changed one of the targets at the same moment, so nothing was imported
+  /api/v1/targets/health-check:
+    post:
+      tags: [Targets]
+      summary: Fleet-wide concurrent zero-exposure SSH connectivity, host-key pinning, and credential probe (admin)
+      responses:
+        "200":
+          description: Fleet health report
+  /api/v1/targets/{id}:
+    get:
+      tags: [Targets]
+      summary: Fetch single target details (inventory:read)
+      responses:
+        "200":
+          description: Target record
+    put:
+      tags: [Targets]
+      summary: Update target configuration including per-target idle timeout and host-key pinning (admin). Send the `updated_at` that you read to be refused if someone has changed the target since
+      responses:
+        "200":
+          description: Updated target
+        "409":
+          description: Someone has changed the target since you read it
+    delete:
+      tags: [Targets]
+      summary: Delete a target from inventory (admin)
+      responses:
+        "200":
+          description: Target deleted
+  /api/v1/targets/{id}/maintenance:
+    post:
+      tags: [Targets]
+      summary: Toggle target maintenance mode and optionally terminate active sessions (admin)
+      responses:
+        "200":
+          description: Maintenance state updated
+  /api/v1/targets/{id}/probe-host-key:
+    post:
+      tags: [Targets]
+      summary: Perform unauthenticated SSH-2 key exchange to capture server host key fingerprint (admin)
+      responses:
+        "200":
+          description: Host key probe result
+  /api/v1/targets/{id}/test-connection:
+    post:
+      tags: [Targets]
+      summary: Perform zero-exposure TCP, host-key, and server-side credential handshake probe (admin)
+      responses:
+        "200":
+          description: Connection probe result
+
+  /api/v1/credentials:
+    get:
+      tags: [Vault & SSH CA]
+      summary: List vaulted credential metadata without exposing secret material (inventory:read)
+      responses:
+        "200":
+          description: Credential metadata list
+    post:
+      tags: [Vault & SSH CA]
+      summary: Store an AES-256-GCM encrypted local credential or external Keyring/Azure Key Vault reference (admin)
+      responses:
+        "201":
+          description: Credential created
+  /api/v1/credentials/generate-ssh-key:
+    post:
+      tags: [Vault & SSH CA]
+      summary: Generate an Ed25519 SSH keypair server-side, vault private key, return public authorized_keys line (admin)
+      responses:
+        "201":
+          description: Generated key metadata and public key
+  /api/v1/credentials/{id}/rotate:
+    post:
+      tags: [Vault & SSH CA]
+      summary: Rotate secret material or external reference for a vaulted credential (admin)
+      responses:
+        "200":
+          description: Rotated credential metadata
+  /api/v1/credentials/{id}/test:
+    post:
+      tags: [Vault & SSH CA]
+      summary: Zero-exposure credential resolution and PEM integrity health probe (admin)
+      responses:
+        "200":
+          description: Credential probe result
+  /api/v1/credentials/{id}:
+    delete:
+      tags: [Vault & SSH CA]
+      summary: Delete a vaulted credential with in-use target safety guard (?force=true to unbind) (admin)
+      responses:
+        "200":
+          description: Credential deleted
+  /api/v1/ssh-ca/public-key:
+    get:
+      tags: [Vault & SSH CA]
+      summary: Retrieve Ephemeral OpenSSH User CA public key and sshd_config setup metadata (inventory:read)
+      responses:
+        "200":
+          description: SSH User CA metadata
+  /api/v1/ssh-ca/certificates:
+    get:
+      tags: [Vault & SSH CA]
+      summary: List recently issued ephemeral OpenSSH user certificates from the audit ledger (inventory:read)
+      responses:
+        "200":
+          description: Issued certificate ledger
+  /api/v1/ssh-ca/revocations:
+    get:
+      tags: [Vault & SSH CA]
+      summary: List revoked SSH CA serials or export plain-text OpenSSH KRL spec via ?format=krl-spec (inventory:read)
+      responses:
+        "200":
+          description: Revocation list or OpenSSH KRL specification
+    post:
+      tags: [Vault & SSH CA]
+      summary: Record an ephemeral SSH User CA certificate serial as revoked for KRL export (admin)
+      responses:
+        "201":
+          description: Revocation recorded
+  /api/v1/ssh-ca/init:
+    post:
+      tags: [Vault & SSH CA]
+      summary: Initialise the server-side AES-256-GCM encrypted Ed25519 SSH User CA (admin)
+      responses:
+        "200":
+          description: Initialised CA public info
+  /api/v1/ssh-ca/rotate:
+    post:
+      tags: [Vault & SSH CA]
+      summary: Rotate the SSH User CA signing keypair (admin)
+      responses:
+        "200":
+          description: Rotated CA public info
+
+  /api/v1/requests:
+    get:
+      tags: [Access Requests]
+      summary: List JIT access requests (least-privilege scoped for operators)
+      parameters:
+        - name: status
+          in: query
+          description: Only requests with this status
+          schema:
+            type: string
+        - name: emergency
+          in: query
+          description: `1` for emergency access only
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Text in the target, person, ticket, or reason, or the start of a request ID
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: How many to return, up to 1000 (default 200). The answer has `more: true` if there are others.
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Access request list
+    post:
+      tags: [Access Requests]
+      summary: Submit a time-limited or future-scheduled JIT privileged access request
+      responses:
+        "201":
+          description: Access request created
+  /api/v1/requests/export:
+    get:
+      tags: [Access Requests]
+      summary: Export formula-injection-safe CSV of access requests (?status=&limit=1..10000; compliance:read)
+      responses:
+        "200":
+          description: CSV download (Cache-Control no-store, X-Sliprail-Export-Count, X-Sliprail-Truncated)
+        "400":
+          description: Invalid limit parameter
+  /api/v1/requests/break-glass:
+    post:
+      tags: [Access Requests]
+      summary: Invoke 15-minute capped emergency break-glass access with mandatory incident ticket
+      responses:
+        "201":
+          description: Active break-glass grant
+  /api/v1/requests/bulk-decision:
+    post:
+      tags: [Access Requests]
+      summary: Batch approve or deny pending requests while enforcing separation of duties (approver/admin)
+      responses:
+        "200":
+          description: Per-request decision outcomes
+  /api/v1/requests/{id}:
+    get:
+      tags: [Access Requests]
+      summary: Fetch details for one access request
+      responses:
+        "200":
+          description: Access request
+  /api/v1/requests/{id}/approve:
+    post:
+      tags: [Access Requests]
+      summary: Record independent approval (supports single and four-eyes dual approval)
+      responses:
+        "200":
+          description: Updated request
+  /api/v1/requests/{id}/deny:
+    post:
+      tags: [Access Requests]
+      summary: Deny a pending access request
+      responses:
+        "200":
+          description: Denied request
+  /api/v1/requests/{id}/cancel:
+    post:
+      tags: [Access Requests]
+      summary: Withdraw caller's own pending access request
+      responses:
+        "200":
+          description: Cancelled request
+  /api/v1/requests/{id}/revoke:
+    post:
+      tags: [Access Requests]
+      summary: Revoke an active grant and immediately terminate linked live sessions
+      responses:
+        "200":
+          description: Revoked grant and count of killed sessions
+  /api/v1/requests/{id}/extend:
+    post:
+      tags: [Access Requests]
+      summary: Extend an active JIT grant within policy cap and re-arm live session expiry timers
+      responses:
+        "200":
+          description: Extended grant
+  /api/v1/requests/{id}/review-break-glass:
+    post:
+      tags: [Access Requests]
+      summary: Record mandatory independent post-hoc audit review on a break-glass invocation
+      responses:
+        "200":
+          description: Reviewed break-glass request
+  /api/v1/requests/{id}/ssh-bastion-ticket:
+    post:
+      tags: [Access Requests]
+      summary: Mint a single-use 2-minute native OpenSSH bastion connection ticket
+      responses:
+        "201":
+          description: Bastion ticket and SSH command. sftp_command and file_transfer are present when the target allows files to be copied
+        "403":
+          description: Grant inactive, source IP refused, or strict host-key pinning unmet
+        "423":
+          description: Privileged access frozen under active emergency lockdown
+        "429":
+          description: Pending unredeemed bastion ticket pool ceiling reached
+  /api/v1/requests/{id}/rdp-ticket:
+    post:
+      tags: [RDP Gateway]
+      summary: Issue a single-use ticket and .rdp file for a separate remote desktop gateway
+      responses:
+        "200":
+          description: The ticket and .rdp file
+        "503":
+          description: No gateway can redeem tickets, because SLIPRAIL_RDP_GATEWAY_SECRET is not set
+        "403":
+          description: Grant inactive, not yet active, operator principal not allowed, outside access window, or source IP refused
+        "423":
+          description: Privileged access frozen under active emergency lockdown
+        "429":
+          description: Pending unredeemed RDP ticket pool ceiling reached
+  /api/v1/requests/{id}/kubeconfig:
+    post:
+      tags: [Access Requests]
+      summary: Create a kubeconfig for an approved Kubernetes grant. Replaces any earlier kubeconfig for the grant, and stops working when the grant ends
+      responses:
+        "200":
+          description: Kubeconfig holding a Sliprail session token, never the cluster's own token
+        "403":
+          description: The grant is not active, or the source address is not permitted
+        "409":
+          description: The target has no vaulted token, is in exclusive use, or SLIPRAIL_BASE_URL is not HTTPS
+        "429":
+          description: Concurrent session limit reached
+  /api/v1/requests/{id}/cli-ticket:
+    post:
+      tags: [Access Requests]
+      summary: Issue an HMAC-signed short-lived Cloud CLI ticket (also accepts Kubernetes targets that use an external webhook)
+      responses:
+        "200":
+          description: Signed CLI ticket
+  /api/v1/cli-tickets/verify:
+    post:
+      tags: [Access Requests]
+      summary: Verify a signed Kubernetes/Cloud CLI JIT ticket against live grant, freeze, and user-enabled state
+      security:
+        - sessionCookie: []
+        - gatewaySecret: []
+      responses:
+        "200":
+          description: Ticket verified
+        "401":
+          description: Missing authentication or invalid gateway secret
+        "403":
+          description: Ticket invalid, revoked, expired, frozen, or caller lacks auditor/approver/admin role
+
+  /api/v1/sessions:
+    get:
+      tags: [Sessions & Forensics]
+      summary: List privileged sessions (sessions:read)
+      parameters:
+        - name: status
+          in: query
+          description: Only sessions with this status
+          schema:
+            type: string
+        - name: protocol
+          in: query
+          description: `ssh`, `rdp`, `kubernetes`, or `cloud_cli`
+          schema:
+            type: string
+        - name: alerts
+          in: query
+          description: `1` for sessions in which a command raised an alert
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Text in the target, person, or reason it ended, or the start of a session ID
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: How many to return, up to 1000 (default 200). The answer has `more: true` if there are others.
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Session ledger
+  /api/v1/sessions/export:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Export formula-injection-safe CSV of privileged sessions (?status=&limit=1..10000; sessions:read)
+      responses:
+        "200":
+          description: CSV download (Cache-Control no-store, X-Sliprail-Export-Count, X-Sliprail-Truncated)
+        "400":
+          description: Invalid limit parameter
+  /api/v1/sessions/connect/ssh:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Upgrade to WebSocket in-browser SSH terminal gateway with full asciicast recording and ISM-0428 idle timeout
+      responses:
+        "101":
+          description: WebSocket upgraded
+        "403":
+          description: Grant inactive, source IP refused, outside access window, or host key unpinned under strict mode
+        "409":
+          description: Exclusive target session lock held by another operator
+        "423":
+          description: Privileged access frozen under active emergency lockdown
+        "429":
+          description: Global or per-user concurrent session ceiling reached
+  /api/v1/sessions/connect/rdp:
+    get:
+      tags: [RDP Gateway]
+      summary: Upgrade to WebSocket Guacamole RDP proxy with server-side credential injection, ISM-0428 idle timeout, Tier 0 clipboard lockdown, and recording
+      responses:
+        "101":
+          description: WebSocket upgraded
+        "403":
+          description: Grant inactive, source IP refused, or outside access window
+        "409":
+          description: Exclusive target session lock held by another operator
+        "423":
+          description: Privileged access frozen under active emergency lockdown
+        "429":
+          description: Global or per-user concurrent session ceiling reached
+  /api/v1/sessions/search-transcripts:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Full-text forensic search across ANSI-stripped recorded session transcripts (sessions:read)
+      parameters:
+        - name: q
+          in: query
+          description: The text to look for, at least 2 characters
+          schema:
+            type: string
+        - name: user
+          in: query
+          description: Part of the person's email address
+          schema:
+            type: string
+        - name: before
+          in: query
+          description: Go on with sessions older than the one with this ID. Use `next` from the last answer.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Stop after about this many results (default 50, at most 200)
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Matching lines. One search reads up to 200 recordings, from the newest. `searched_to` says how far it got, and `next` is empty once nothing older is left.
+  /api/v1/sessions/verify-recordings:
+    post:
+      tags: [Sessions & Forensics]
+      summary: Run an unbounded streaming SHA-256 cryptographic integrity sweep across all recorded SSH and RDP session files (admin/auditor)
+      responses:
+        "200":
+          description: Recording integrity report
+  /api/v1/sessions/{id}:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Retrieve one session, with the reason for the access and who approved it (sessions:read)
+      responses:
+        "200":
+          description: Session record
+  /api/v1/sessions/{id}/commands:
+    get:
+      tags: [Sessions & Forensics]
+      summary: List extracted SSH commands and guardrail alerts for a session (sessions:read)
+      responses:
+        "200":
+          description: Command list
+  /api/v1/sessions/{id}/commands/export:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Export formula-injection-safe CSV of audited session commands with optional ?flagged=1 filter (sessions:read)
+      responses:
+        "200":
+          description: CSV download
+  /api/v1/sessions/{id}/notes:
+    get:
+      tags: [Sessions & Forensics]
+      summary: List auditor and approver forensic notes attached to a session (sessions:read)
+      responses:
+        "200":
+          description: Session notes
+    post:
+      tags: [Sessions & Forensics]
+      summary: Append an immutable forensic review note to a session
+      responses:
+        "201":
+          description: Note created
+  /api/v1/sessions/{id}/kill:
+    post:
+      tags: [Sessions & Forensics]
+      summary: Immediately terminate an active SSH or RDP session (kill switch)
+      responses:
+        "200":
+          description: Terminated session
+  /api/v1/sessions/{id}/watch:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Read-only live WebSocket spectator stream for an active session
+      responses:
+        "101":
+          description: Spectator stream upgraded
+  /api/v1/sessions/{id}/recording:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Download SHA-256 verified asciicast v2 (.cast) or Guacamole (.guac) recording (sessions:read)
+      responses:
+        "200":
+          description: Verified recording stream
+        "403":
+          description: Access denied or recording path rejected by storage containment policy
+        "413":
+          description: Recording exceeds maximum 128 MiB readable bound
+  /api/v1/sessions/{id}/transcript:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Download ANSI-stripped plain-text session transcript (sessions:read)
+      responses:
+        "200":
+          description: Plain-text transcript
+        "403":
+          description: Access denied or recording path rejected by storage containment policy
+        "413":
+          description: Recording exceeds maximum 128 MiB readable bound
+  /api/v1/sessions/{id}/evidence-bundle:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Download a ZIP file with the evidence about a session. Not for API tokens, because it has the reason for the access in it
+      responses:
+        "200":
+          description: Evidence ZIP archive
+        "403":
+          description: Access denied or recording path rejected by storage containment policy
+        "413":
+          description: Recording exceeds maximum 128 MiB readable bound
+  /api/v1/commands/search:
+    get:
+      tags: [Sessions & Forensics]
+      summary: Cross-session SSH command search with optional flagged-only filter (sessions:read)
+      parameters:
+        - name: q
+          in: query
+          description: Text in the command, the alert, or the target
+          schema:
+            type: string
+        - name: user
+          in: query
+          description: Part of the person's email address
+          schema:
+            type: string
+        - name: flagged
+          in: query
+          description: `1` for commands that raised an alert
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: How many to return, up to 1000 (default 100). The answer has `more: true` if there are others.
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Matching commands
+        "400":
+          description: Invalid query or pagination parameter
+
+  /api/v1/policies/commands:
+    get:
+      tags: [Command Policies]
+      summary: List SSH command guardrail rules (inventory:read)
+      responses:
+        "200":
+          description: Command guardrail list
+    post:
+      tags: [Command Policies]
+      summary: Create a custom SSH command guardrail rule (alert or kill) (admin)
+      responses:
+        "201":
+          description: Guardrail created
+  /api/v1/policies/commands/export:
+    get:
+      tags: [Command Policies]
+      summary: Export declarative GitOps JSON bundle of command guardrail policies (inventory:read)
+      responses:
+        "200":
+          description: Policy bundle
+  /api/v1/policies/commands/import:
+    post:
+      tags: [Command Policies]
+      summary: Atomic declarative GitOps import of command guardrail policies with ?dry_run=true support (admin)
+      responses:
+        "200":
+          description: Import summary
+  /api/v1/policies/commands/test:
+    post:
+      tags: [Command Policies]
+      summary: Dry-run simulator evaluating a sample command against built-in, custom, and draft guardrail rules
+      responses:
+        "200":
+          description: Simulation outcome
+  /api/v1/policies/commands/{id}:
+    delete:
+      tags: [Command Policies]
+      summary: Delete a custom command guardrail rule (admin)
+      responses:
+        "200":
+          description: Rule deleted
+
+  /api/v1/audit:
+    get:
+      tags: [Audit Ledger]
+      summary: Query tamper-evident hash-chained audit events with filters (audit:read)
+      responses:
+        "200":
+          description: Audit events
+        "400":
+          description: Invalid filter or timestamp parameter
+  /api/v1/audit/verify:
+    get:
+      tags: [Audit Ledger]
+      summary: Verify complete SHA-256 and optional HMAC audit hash chain in a single streaming O(1) pass (audit:read)
+      responses:
+        "200":
+          description: Chain verification result
+  /api/v1/audit/checkpoint:
+    get:
+      tags: [Audit Ledger]
+      summary: Mint a signed WORM cryptographic checkpoint receipt for external archival (audit:read)
+      responses:
+        "200":
+          description: Checkpoint receipt
+  /api/v1/audit/archive:
+    get:
+      tags: [Audit Ledger]
+      summary: Export portable signed audit ledger ZIP archive with optional ?since=&until= window slice (audit:read)
+      responses:
+        "200":
+          description: Signed audit ZIP archive
+  /api/v1/audit/export:
+    get:
+      tags: [Audit Ledger]
+      summary: Export audit events in JSONL, CEF (Sentinel/Wedgetail), or formula-safe CSV format with optional filter and row limit (default 5,000, maximum 10,000) (audit:read)
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [jsonl, cef, csv]
+            default: jsonl
+        - name: limit
+          in: query
+          description: Maximum events to export (default 5000, clamped to 1..10000)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10000
+            default: 5000
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: since
+          in: query
+          description: Inclusive RFC 3339 or YYYY-MM-DD UTC start timestamp
+          schema:
+            type: string
+        - name: until
+          in: query
+          description: Inclusive RFC 3339 or YYYY-MM-DD UTC end timestamp
+          schema:
+            type: string
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: actor
+          in: query
+          schema:
+            type: string
+        - name: severity
+          in: query
+          schema:
+            type: string
+        - name: outcome
+          in: query
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Free-text search query (up to 200 characters)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Exported audit stream (Cache-Control no-store, X-Sliprail-Export-Count, X-Sliprail-Truncated)
+        "400":
+          description: Unsupported export format or invalid filter parameter
+
+  /api/v1/compliance/summary:
+    get:
+      tags: [Compliance]
+      summary: Evidence for the Essential Eight or ASD Essentials, control by control (compliance:read)
+      parameters:
+        - name: days
+          in: query
+          description: How many days back, from 1 to 365. The default is 30
+          schema:
+            type: integer
+        - name: framework
+          in: query
+          description: `essential-eight` or `asd-essentials`. The default is the one in the server's settings
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Compliance evidence pack
+  /api/v1/compliance/posture:
+    get:
+      tags: [Compliance]
+      summary: Live 17-check Sovereign Security Posture diagnostic report (compliance:read)
+      responses:
+        "200":
+          description: Posture report
+  /api/v1/compliance/export:
+    get:
+      tags: [Compliance]
+      summary: Download the evidence report as JSON, printable HTML, or CSV (compliance:read)
+      parameters:
+        - name: days
+          in: query
+          description: How many days back, from 1 to 365. The default is 30
+          schema:
+            type: integer
+        - name: framework
+          in: query
+          description: `essential-eight` or `asd-essentials`. The default is the one in the server's settings
+          schema:
+            type: string
+        - name: format
+          in: query
+          description: `json`, `html`, or `csv`. The default is `json`
+          schema:
+            type: string
+        - name: download
+          in: query
+          description: `1` to save the HTML report as a file
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Compliance export
+        "400":
+          description: Unknown format or framework
+
+  /api/v1/users:
+    get:
+      tags: [Users & Tokens]
+      summary: List Sliprail accounts with role, MFA, lockout, and active session counts (admin/auditor)
+      responses:
+        "200":
+          description: User roster
+    post:
+      tags: [Users & Tokens]
+      summary: Create a local Argon2id user account (admin)
+      responses:
+        "201":
+          description: User created
+  /api/v1/users/{id}:
+    patch:
+      tags: [Users & Tokens]
+      summary: Update role or enable/disable user (disabling immediately revokes cookies, cancels pending requests, revokes active grants, revokes SSH CA certs, and kills live sessions) (admin)
+      responses:
+        "200":
+          description: Updated user
+  /api/v1/users/{id}/revoke-sessions:
+    post:
+      tags: [Users & Tokens]
+      summary: Force sign-out all active browser and CLI sessions for a user (admin)
+      responses:
+        "200":
+          description: Revoked session count
+  /api/v1/users/{id}/reset-password:
+    post:
+      tags: [Users & Tokens]
+      summary: Administrative password reset with immediate session invalidation (admin)
+      responses:
+        "200":
+          description: Password reset confirmation
+  /api/v1/users/{id}/unlock:
+    post:
+      tags: [Users & Tokens]
+      summary: Clear persistent failed-login account lockout and email rate limiter (admin)
+      responses:
+        "200":
+          description: Unlocked user
+  /api/v1/access-reviews:
+    get:
+      tags: [Users & Tokens]
+      summary: List every account against the inactivity (ISM-1648) and 12-month revalidation (ISM-1647) limits (admin/auditor, or a compliance:read token)
+      responses:
+        "200":
+          description: Access policy, counts by state, and one review per account
+  /api/v1/access-reviews/revalidate:
+    post:
+      tags: [Users & Tokens]
+      summary: Confirm accounts still need access, restoring any suspended by the access policy. Administrators cannot revalidate themselves (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_ids, note]
+              properties:
+                user_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: string
+                note:
+                  type: string
+                  minLength: 10
+                  maxLength: 500
+      responses:
+        "200":
+          description: Revalidated accounts
+        "400":
+          description: The whole batch was refused and nothing changed
+  /api/v1/tokens:
+    get:
+      tags: [Users & Tokens]
+      summary: List scoped read-only automation API tokens (admin/auditor)
+      responses:
+        "200":
+          description: Token metadata list
+    post:
+      tags: [Users & Tokens]
+      summary: Issue a new scoped read-only automation API token (one-time bearer display) (admin/auditor)
+      responses:
+        "201":
+          description: Token metadata and one-time bearer secret
+  /api/v1/tokens/{id}:
+    delete:
+      tags: [Users & Tokens]
+      summary: Revoke an automation API token immediately (admin/auditor)
+      responses:
+        "200":
+          description: Token revoked
+
+  /api/v1/notifications/status:
+    get:
+      tags: [Notifications]
+      summary: Inspect webhook and email settings and what has been sent
+      responses:
+        "200":
+          description: Webhook and email status
+  /api/v1/notifications/test-email:
+    post:
+      tags: [Notifications]
+      summary: Send a test email to the signed-in admin
+      responses:
+        "200":
+          description: The mail relay accepted the email
+        "502":
+          description: The mail relay could not be reached or refused the email
+  /api/v1/notifications/test:
+    post:
+      tags: [Notifications]
+      summary: Dispatch a signed synthetic test webhook alert (admin)
+      responses:
+        "200":
+          description: Delivery result
+
+  /api/v1/rdp/architecture:
+    get:
+      tags: [RDP Gateway]
+      summary: Inspect RDP/Guacamole gateway runtime mode and integration details
+      responses:
+        "200":
+          description: RDP architecture metadata
+  /api/v1/rdp/internal/redeem:
+    post:
+      tags: [RDP Gateway]
+      summary: Internal shared-secret ticket redemption endpoint for external RDP gateway adapters
+      security:
+        - gatewaySecret: []
+      responses:
+        "200":
+          description: Redeemed session and vaulted credential payload
+        "401":
+          description: Invalid X-Sliprail-Gateway-Secret header
+        "409":
+          description: Launch token unknown, already redeemed, expired, revoked, or blocked by active freeze or degraded required SIEM sink
+        "429":
+          description: Too many failed gateway secret attempts from this client IP (Retry-After header set)
+        "503":
+          description: Internal RDP redemption disabled (SLIPRAIL_RDP_GATEWAY_SECRET not configured)

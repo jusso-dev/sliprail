@@ -1,0 +1,409 @@
+// Microsoft Sentinel KQL content for SliprailAudit_CL
+// Aligns with Keyring's KeyringAudit_CL conventions and ASIM Audit Event normalisation.
+// Import Sliprail JSONL exports via Azure Monitor Data Collection Rules (DCR) into SliprailAudit_CL.
+
+// ---------------------------------------------------------------------------
+// 1. ASIM-style Normalising Parser (save as function: ASimAuditEventSliprail)
+// ---------------------------------------------------------------------------
+SliprailAudit_CL
+| extend
+    EventVendor = "Sliprail",
+    EventProduct = "Sliprail",
+    EventProductVersion = ProductVersion,
+    EventOriginalUid = EventId,
+    EventOriginalType = Action,
+    Operation = Action,
+    EventResult = iff(Outcome == "success", "Success", "Failure"),
+    EventResultDetails = Outcome,
+    ActorUsername = ActorEmail,
+    ActorUserId = ActorId,
+    SrcIpAddr = ClientIp,
+    Object = coalesce(TargetName, "Sliprail"),
+    ObjectType = iff(isnotempty(TargetName), "Privileged Target", "Control Plane"),
+    EventSeverity = case(
+        Severity == "critical", "High",
+        Severity == "high", "High",
+        Severity == "medium", "Medium",
+        Severity == "low", "Low",
+        "Informational"
+    ),
+    AdditionalFields = bag_pack(
+        "Sequence", Sequence,
+        "SessionId", SessionId,
+        "GrantId", GrantId,
+        "TicketRef", TicketRef,
+        "Reason", Reason,
+        "EventHash", EventHash,
+        "PrevHash", PrevHash
+    )
+| project
+    TimeGenerated,
+    EventVendor,
+    EventProduct,
+    EventProductVersion,
+    EventOriginalUid,
+    EventOriginalType,
+    Operation,
+    EventResult,
+    EventResultDetails,
+    EventSeverity,
+    ActorUsername,
+    ActorUserId,
+    ActorRole,
+    SrcIpAddr,
+    Object,
+    ObjectType,
+    AdditionalFields;
+
+// ---------------------------------------------------------------------------
+// 2. Analytic Rule: Active Privileged Session Killed (High Severity)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("session.killed", "access.revoked")
+// | project TimeGenerated, Action, ActorEmail, TargetName, SessionId, GrantId, Reason, ClientIp, EventHash
+
+// ---------------------------------------------------------------------------
+// 3. Analytic Rule: Separation-of-Duties Self-Approval Attempt Refused
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.approved" and Outcome == "refused"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, Reason, ClientIp
+
+// ---------------------------------------------------------------------------
+// 4. Analytic Rule: Repeated Failed Logins or Rate Limiting (Brute Force)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("auth.login_failed", "auth.rate_limited", "auth.account_locked_refused")
+// | extend Attempts = coalesce(toint(parse_json(tostring(Details)).["count"]), 1) // one event a minute stands for all that were refused
+// | summarize FailedAttempts = sum(Attempts), DistinctAccounts = dcount(ActorEmail) by ClientIp, bin(TimeGenerated, 15m)
+// | where FailedAttempts >= 5
+
+// ---------------------------------------------------------------------------
+// 5. Analytic Rule: Break-Glass Emergency Access Invoked (Critical Severity)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.break_glass_invoked"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, TicketRef, Reason, ClientIp, EventHash
+
+// ---------------------------------------------------------------------------
+// 6. Analytic Rule: High-Risk Privileged SSH Command Alert (High Severity)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.command_flagged"
+// | project TimeGenerated, ActorEmail, TargetName, SessionId, Reason, Details, ClientIp, EventHash
+
+// ---------------------------------------------------------------------------
+// 7. Analytic Rule: Live Read-Only SSH Spectator (Shadow Mode) Oversight
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("session.watch_started", "session.watch_ended")
+// | project TimeGenerated, Action, ActorEmail, ActorRole, TargetName, SessionId, ClientIp, Details
+
+// ---------------------------------------------------------------------------
+// 8. Analytic Rule: Unclean Restart Orphaned Session Crash Recovery
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.recovered"
+// | project TimeGenerated, TargetName, SessionId, GrantId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 9. Analytic Rule: Cryptographic Root & SSH User CA Lifecycle Changes
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("vault.master_key_rotated", "ssh_ca.initialised", "ssh_ca.rotated", "credential.ssh_key_generated")
+// | project TimeGenerated, Action, ActorEmail, ActorRole, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 10. Analytic Rule: Forensic Evidence Export & Recording Retention Prune
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("session.evidence_exported", "recordings.pruned")
+// | project TimeGenerated, Action, ActorEmail, ActorRole, TargetName, SessionId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 11. Analytic Rule: Global Emergency Privileged Access Freeze Activated/Lifted
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("system.freeze_enabled", "system.freeze_lifted")
+// | project TimeGenerated, Action, ActorEmail, Reason, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 12. Analytic Rule: Pre-Execution Command Policy Block & Session Auto-Kill
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.policy_killed"
+// | project TimeGenerated, ActorEmail, TargetName, SessionId, Reason, Details, ClientIp, EventHash
+
+// ---------------------------------------------------------------------------
+// 13. Analytic Rule: TOTP MFA Disabled or Repeated Verification Failures
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("auth.mfa_disabled", "auth.mfa_failed")
+// | project TimeGenerated, Action, ActorEmail, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 14. Analytic Rule: Out-of-Hours Target Maintenance Window Access Denials
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.window_denied"
+// | project TimeGenerated, ActorEmail, TargetName, Reason, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 15. Analytic Rule: Scoped Automation API Token Lifecycle & Scope Violations
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("token.created", "token.revoked", "auth.token_scope_denied")
+// | project TimeGenerated, Action, Outcome, Severity, ActorEmail, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 16. Analytic Rule: Exclusive Target Session Lock Contention
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.exclusive_conflict"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, Reason, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 17. Analytic Rule: Runaway Session Auto-Terminated by Recording Size Cap
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.recording_cap_reached"
+// | project TimeGenerated, TargetName, SessionId, GrantId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 18. Analytic Rule: Privileged Access Refused Outside Permitted CIDR Allowlist
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.ip_denied"
+// | project TimeGenerated, ActorEmail, TargetName, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 19. Analytic Rule: Active JIT Privileged Grant Extended
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.extended"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 20. Analytic Rule: Native SSH Bastion Authentication Failures or Ticket Replays
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.bastion_auth_failed"
+// | project TimeGenerated, ClientIp, Reason, EventHash
+
+// ---------------------------------------------------------------------------
+// 21. Analytic Rule: Native SSH Bastion Covert Tunnel or Unrecorded Exec Refused
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.bastion_channel_refused"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 22. Analytic Rule: Declarative GitOps Target Inventory Bulk Import
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "targets.imported"
+// | project TimeGenerated, ActorEmail, ActorRole, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 23. Analytic Rule: Concurrent Session Guardrail Refusal (Capacity / DoS)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.capacity_refused"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 24. Analytic Rule: Native SSH Bastion Per-IP Brute-Force Rate Limit Triggered
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.bastion_rate_limited"
+// | project TimeGenerated, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 25. Analytic Rule: Cross-Tenant or Non-MFA Entra OIDC Sign-In Refused
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("auth.oidc_tenant_refused", "auth.oidc_mfa_refused")
+// | project TimeGenerated, Action, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 26. Analytic Rule: Privileged Access Refused Outside Per-Target Principal Allowlist
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.principal_denied"
+// | project TimeGenerated, ActorEmail, TargetName, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 27. Analytic Rule: Administrator Local Password Reset or Self-Service Rotation Failure
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("user.password_reset", "auth.password_change_failed", "auth.password_changed")
+// | project TimeGenerated, Action, Outcome, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 28. Analytic Rule: User Self-Service Active Session Revocation
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "auth.session_revoked"
+// | project TimeGenerated, ActorEmail, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 29. Analytic Rule: Target Maintenance Mode Toggled (Pause / Resume)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("target.maintenance_enabled", "target.maintenance_disabled")
+// | project TimeGenerated, Action, ActorEmail, TargetName, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 30. Analytic Rule: Target Zero-Exposure Connectivity & Credential Handshake Probe
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "target.connection_tested"
+// | project TimeGenerated, Outcome, ActorEmail, TargetName, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 31. Analytic Rule: Cross-Session Forensic Transcript Search Audit
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "sessions.transcript_search"
+// | project TimeGenerated, ActorEmail, ActorRole, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 32. Analytic Rule: Portable Signed Audit Archive ZIP Exported
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "audit.archive_exported"
+// | project TimeGenerated, ActorEmail, ActorRole, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 33. Analytic Rule: Zero-Exposure Credential Vault Health Probe
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "credential.tested"
+// | project TimeGenerated, Outcome, Severity, ActorEmail, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 34. Analytic Rule: Stale Unapproved Access Request Auto-Expired
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "access.request_expired"
+// | project TimeGenerated, TargetName, GrantId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 35. Analytic Rule: Unpinned SSH Target Refused Under Strict Host-Key Pinning
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.host_key_unpinned_refused"
+// | project TimeGenerated, ActorEmail, TargetName, GrantId, ClientIp, Reason, EventHash
+
+// ---------------------------------------------------------------------------
+// 36. Analytic Rule: Session Recording Integrity Sweep Detected Tampering or Missing File
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "sessions.recordings_verified" and Outcome == "failed"
+// | project TimeGenerated, Severity, ActorEmail, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 37. Analytic Rule: Persistent Local Account Lockout & Admin Unlock Events
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("auth.account_locked", "auth.account_locked_refused", "user.unlocked")
+// | project TimeGenerated, Action, Outcome, Severity, ActorEmail, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 38. Analytic Rule: Fleet SSH Health Check Detected Host-Key Drift or Failures
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "targets.health_checked" and Outcome == "failed"
+// | project TimeGenerated, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 39. Analytic Rule: Ephemeral OpenSSH User CA Certificate Serial Revoked (KRL)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "ssh_ca.cert_revoked"
+// | project TimeGenerated, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 40. Analytic Rule: Tier 0 RDP Clipboard Exfiltration Attempt Blocked at Gateway
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.rdp_clipboard_blocked"
+// | project TimeGenerated, Severity, ActorEmail, TargetName, SessionId, GrantId, ClientIp, Reason, EventHash
+
+// ---------------------------------------------------------------------------
+// 41. Analytic Rule: Forensic Session Commands CSV Exported
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.commands_exported"
+// | project TimeGenerated, ActorEmail, ActorRole, TargetName, SessionId, ClientIp, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 42. Analytic Rule: Active Kill-Switch, Grant Revocation, and Auto-KRL Timeline
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("session.killed", "access.revoked", "ssh_ca.cert_revoked")
+// | project TimeGenerated, Action, Severity, ActorEmail, TargetName, SessionId, GrantId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 43. Analytic Rule: Recording Storage Containment Refused Path Traversal or Symlink Escape
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.recording_path_rejected"
+// | project TimeGenerated, Outcome, Severity, ActorEmail, SessionId, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 44. Analytic Rule: Recording Retention Prune Refused Unsafe Path Outside Storage Root
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "recordings.prune_path_rejected"
+// | project TimeGenerated, Outcome, Severity, ActorEmail, SessionId, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 45. Analytic Rule: User Offboarding Privileged Access Revocation Sweep
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "user.offboard_access_revoked"
+// | project TimeGenerated, Outcome, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 45a. Analytic Rule: Privileged Account Suspended for Inactivity or Overdue Revalidation
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("user.access_suspended", "user.access_revalidated")
+// | project TimeGenerated, Action, Outcome, Severity, ActorEmail, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 45b. Analytic Rule: Kubernetes Request Refused (blocked exec, token minting, or impersonation)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "session.k8s_request_refused"
+// | project TimeGenerated, Severity, ActorEmail, TargetName, SessionId, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 46. Analytic Rule: Account TOTP Multi-Factor Authentication Disabled
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action == "auth.mfa_disabled"
+// | project TimeGenerated, Outcome, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 47. Analytic Rule: OIDC Subject Hijack Conflict or Unverified Email Refusal
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("auth.oidc_subject_mismatch", "auth.oidc_email_unverified")
+// | project TimeGenerated, Action, Outcome, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+
+// ---------------------------------------------------------------------------
+// 48. Analytic Rule: Gateway Shared-Secret Brute Force (RDP Redeem or CLI Verify)
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("rdp.ticket_redeem_denied", "cli.ticket_verify_denied")
+// | project TimeGenerated, Action, Outcome, Severity, ClientIp, Reason, EventHash
+
+// ---------------------------------------------------------------------------
+// 49. Analytic Rule: RDP Ticket Redemption Failures & Bound Credential Delete Refusals
+// ---------------------------------------------------------------------------
+// SliprailAudit_CL
+// | where Action in ("rdp.ticket_redeem_failed", "credential.delete_refused")
+// | project TimeGenerated, Action, Outcome, Severity, ActorEmail, ClientIp, Reason, Details, EventHash
+

@@ -1,0 +1,111 @@
+groups:
+  - name: sliprail-sovereign-pam
+    interval: 30s
+    rules:
+      - alert: SliprailAuditChainBroken
+        expr: sliprail_audit_chain_valid == 0
+        for: 0m
+        labels:
+          severity: critical
+          compliance: ISM-1815
+        annotations:
+          summary: "Sliprail cryptographic audit hash chain integrity failed"
+          description: "The tamper-evident SHA-256/HMAC audit ledger on {{ $labels.instance }} failed verification. Treat immediately as a security incident and compare against WORM checkpoints."
+
+      - alert: SliprailEmergencyFreezeActive
+        expr: sliprail_system_frozen == 1
+        for: 1m
+        labels:
+          severity: critical
+          compliance: EssentialEight
+        annotations:
+          summary: "Sliprail global emergency privileged-access freeze is active"
+          description: "All new privileged access requests and active sessions are currently halted on {{ $labels.instance }}."
+
+      - alert: SliprailBreakGlassUnreviewed
+        expr: sliprail_break_glass_unreviewed_total > 0
+        for: 4h
+        labels:
+          severity: high
+          compliance: ISM-1612
+        annotations:
+          summary: "Unreviewed emergency break-glass invocation(s) pending auditor sign-off"
+          description: "{{ $value }} emergency break-glass invocation(s) have awaited independent post-hoc audit review for over 4 hours."
+
+      - alert: SliprailSIEMSinkDegraded
+        expr: sliprail_audit_sink_configured == 1 and sliprail_audit_sink_healthy == 0
+        for: 5m
+        labels:
+          severity: high
+          compliance: ISM-1983
+        annotations:
+          summary: "Sliprail cannot send its audit log to the SIEM"
+          description: "The SIEM has not taken events for more than 5 minutes. Sliprail keeps them and sends them again. sliprail_audit_sink_waiting says how many there are."
+
+      - alert: SliprailSIEMEventsDropped
+        expr: increase(sliprail_audit_sink_dropped_total[15m]) > 0
+        for: 0m
+        labels:
+          severity: high
+          compliance: ISM-1983
+        annotations:
+          summary: "The SIEM refused audit events from Sliprail"
+          description: "The SIEM refused {{ $value }} audit event(s) in the last 15 minutes, although it took later ones. Their numbers are in the audit log, in the audit.siem_refused events. Export them from there, and check the limits of the SIEM."
+
+      - alert: SliprailPendingApprovalSLABreach
+        expr: sliprail_requests_pending_overdue_total > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pending JIT privileged access request exceeded 30-minute approval SLA"
+          description: "{{ $value }} pending JIT request(s) have been waiting longer than 30 minutes for approver review."
+
+      - alert: SliprailStaleVaultCredentials
+        expr: sliprail_credentials_stale_total > 0
+        for: 1h
+        labels:
+          severity: warning
+          compliance: ISM-1685
+        annotations:
+          summary: "Vaulted privileged credentials exceed configured rotation policy"
+          description: "{{ $value }} static vaulted credential(s) exceed SLIPRAIL_CREDENTIAL_MAX_AGE_DAYS. Rotate in Credentials or migrate targets to Ephemeral SSH User CA."
+
+      - alert: SliprailHighFlaggedCommandRate
+        expr: increase(sliprail_commands_flagged_total[15m]) >= 3
+        for: 0m
+        labels:
+          severity: high
+          compliance: ISM-1228
+        annotations:
+          summary: "Multiple high-risk SSH commands flagged by Sliprail guardrails"
+          description: "{{ $value }} flagged commands were detected across live privileged SSH sessions in the last 15 minutes. Review active sessions and recordings."
+
+      - alert: SliprailSQLiteWALLarge
+        expr: sliprail_db_wal_bytes > 104857600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sliprail SQLite WAL sidecar exceeds 100 MiB"
+          description: "The SQLite write-ahead log on {{ $labels.instance }} is {{ $value }} bytes. Inspect long-running readers with sliprail db-stats and verify disk headroom."
+
+      - alert: SliprailAccountsLocked
+        expr: sliprail_accounts_locked_total > 0
+        for: 5m
+        labels:
+          severity: warning
+          compliance: ISM-1403
+        annotations:
+          summary: "Local Sliprail account(s) currently locked due to failed sign-ins"
+          description: "{{ $value }} local account(s) are currently persistently locked on {{ $labels.instance }}. Inspect Audit Ledger for brute-force activity before unlocking."
+
+      - alert: SliprailSQLiteIntegrityFailed
+        expr: sliprail_db_integrity_ok == 0
+        for: 0m
+        labels:
+          severity: critical
+          compliance: ISM-1815
+        annotations:
+          summary: "Sliprail SQLite database integrity check failed"
+          description: "SQLite PRAGMA quick_check failed on {{ $labels.instance }}. Halt writes, inspect disk health, and verify latest snapshot with sliprail restore-check."

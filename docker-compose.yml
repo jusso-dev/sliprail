@@ -1,0 +1,93 @@
+services:
+  sliprail:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sliprail:local
+    restart: unless-stopped
+    stop_grace_period: 45s # to end sessions, and to send or log the alerts that are waiting
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    ports:
+      # Behind a reverse proxy, set SLIPRAIL_HTTP_PUBLISH=127.0.0.1:8080 so that nobody can go around it.
+      - "${SLIPRAIL_HTTP_PUBLISH:-8080}:8080"
+      - "22222:22222"
+    # Every setting in .env reaches the server. Values under "environment" take priority:
+    # they are container paths, or defaults that suit this stack.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SLIPRAIL_LISTEN_ADDR: ":8080"
+      SLIPRAIL_SSH_LISTEN_ADDR: "${SLIPRAIL_SSH_LISTEN_ADDR:-:22222}"
+      SLIPRAIL_SSH_PUBLIC_HOST: "${SLIPRAIL_SSH_PUBLIC_HOST:-localhost}"
+      SLIPRAIL_BASE_URL: "${SLIPRAIL_BASE_URL:-http://localhost:8080}"
+      SLIPRAIL_ORG_NAME: "${SLIPRAIL_ORG_NAME:-Example Organisation}"
+      SLIPRAIL_DATA_RESIDENCY: "${SLIPRAIL_DATA_RESIDENCY:-Australia, self-hosted}"
+      SLIPRAIL_DB_PATH: "/data/sliprail.db"
+      SLIPRAIL_RECORDINGS_DIR: "/data/recordings"
+      SLIPRAIL_AUTH_MODE: "${SLIPRAIL_AUTH_MODE:-local}"
+      SLIPRAIL_DEMO_MODE: "${SLIPRAIL_DEMO_MODE:-true}"
+      SLIPRAIL_ALLOW_SELF_APPROVAL: "${SLIPRAIL_ALLOW_SELF_APPROVAL:-false}"
+      SLIPRAIL_COOKIE_SECURE: "${SLIPRAIL_COOKIE_SECURE:-false}"
+      SLIPRAIL_VAULT_KEY: "${SLIPRAIL_VAULT_KEY:-}"
+      SLIPRAIL_AUDIT_HMAC_KEY: "${SLIPRAIL_AUDIT_HMAC_KEY:-}"
+      SLIPRAIL_OIDC_ISSUER: "${SLIPRAIL_OIDC_ISSUER:-}"
+      SLIPRAIL_OIDC_CLIENT_ID: "${SLIPRAIL_OIDC_CLIENT_ID:-}"
+      SLIPRAIL_OIDC_CLIENT_SECRET: "${SLIPRAIL_OIDC_CLIENT_SECRET:-}"
+      SLIPRAIL_OIDC_REDIRECT_URL: "${SLIPRAIL_OIDC_REDIRECT_URL:-http://localhost:8080/api/v1/auth/oidc/callback}"
+      SLIPRAIL_DEMO_SSH_HOST: "demo-ssh-target"
+      SLIPRAIL_DEMO_SSH_PORT: "2222"
+    volumes:
+      - sliprail_data:/data
+    depends_on:
+      demo-ssh-target:
+        condition: service_healthy
+        required: false
+    networks:
+      - sliprail_internal
+
+  # A practice SSH server for demo mode. It starts only with COMPOSE_PROFILES=demo, as in .env.example.
+  demo-ssh-target:
+    profiles: [demo]
+    image: sliprail:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    entrypoint:
+      - /usr/local/bin/sliprail
+      - demo-sshd
+      - --listen
+      - 0.0.0.0:2222
+      - --hostname
+      - syd-prod-bastion-01
+    environment:
+      SLIPRAIL_DEMO_SSH_PASSWORD: "${SLIPRAIL_DEMO_SSH_PASSWORD:-sliprail-demo-ssh}"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 2222 || exit 1"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+      start_period: 2s
+    networks:
+      - sliprail_internal
+
+volumes:
+  sliprail_data:
+
+networks:
+  sliprail_internal:
+    driver: bridge
