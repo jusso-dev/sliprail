@@ -1,5 +1,6 @@
 // Browser test of remote desktop with a real guacd and a real desktop. scripts/e2e-remote-desktop.sh sets them up and runs this.
 import assert from 'node:assert/strict';
+import { execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -171,6 +172,18 @@ test('an administrator can test a desktop in the console', async () => {
     await admin.getByText(says).first().waitFor();
     await admin.screenshot({ path: path.join(shots, `real-desktop-check-${name}.png`) });
   }
+});
+
+test('if guacd restarts, the person reads it, and can open the desktop again', { skip: !process.env.RDP_RESTART_GUACD }, async () => {
+  const target = await openDesktop('desktop-3');
+  await waitForDesktop(operator, 'desktop-3');
+  execSync(process.env.RDP_RESTART_GUACD, { stdio: 'inherit' });
+  await operator.getByText('Sliprail lost the connection to guacd').first().waitFor();
+  await operator.screenshot({ path: path.join(shots, 'real-desktop-guacd-restarted.png') });
+  await until('it is marked as failed', async () => (await sessionOf(target)).status === 'failed');
+  await operator.goto(`${url}/?tab=requests`);
+  await operator.getByRole('row', { name: /Use desktop-3/ }).getByRole('button', { name: 'Open desktop' }).click();
+  await waitForDesktop(operator, 'desktop-3-again');
 });
 
 test('no page raised an error', () => assert.deepEqual(pageErrors, []));

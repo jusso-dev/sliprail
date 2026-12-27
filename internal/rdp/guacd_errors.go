@@ -27,6 +27,9 @@ var guacdErrors = []struct{ starts, means string }{
 	{"Disconnected by other connection", "Someone else signed in to the server with the same account"},
 }
 
+// lostGuacd is for a desktop that ends because guacd has stopped, or was restarted.
+const lostGuacd = "Sliprail lost the connection to guacd, the service that opens remote desktops. Open the desktop again. If that does not work, ask an administrator to check guacd."
+
 // explainGuacdError turns an error from guacd into a sentence for the person at the desktop. A desktop that the server closed in the
 // ordinary way, for example because someone signed out, has not failed.
 func explainGuacdError(instr []string) (reason string, failed bool) {

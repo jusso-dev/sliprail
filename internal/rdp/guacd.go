@@ -630,12 +630,18 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 		for {
 			instr, rErr := ReadGuacInstruction(guacReader)
 			if rErr != nil {
-				ending.Wait()
-				if sessCtx.Err() == nil {
-					_ = wsConn.Close(websocket.StatusNormalClosure, "rdp upstream closed")
-				} else {
-					_ = wsConn.CloseNow()
+				if sessCtx.Err() == nil { // guacd says "disconnect" first if all is well. This does nothing if the session is already ending.
+					termMu.Lock()
+					guacdError = []string{rErr.Error()}
+					termMu.Unlock()
+					terminate(pam.SessionFailed, "system:guacd", lostGuacd)
 				}
+				ending.Wait()
+				_ = wsConn.CloseNow()
+				return
+			}
+			if len(instr) > 0 && instr[0] == "disconnect" { // it would wait for the browser before it closes the connection
+				terminate(pam.SessionEnded, "system:guacd", "The desktop was closed on the server")
 				return
 			}
 			if len(instr) > 0 && instr[0] == "error" { // guacd would keep the connection open

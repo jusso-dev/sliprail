@@ -53,6 +53,11 @@ func runSessions(t *testing.T, cases map[string]sessionCase) {
 			}
 			blocked := r.play(c.steps...)
 			time.Sleep(200 * time.Millisecond)
+			for deadline := time.Now().Add(8 * time.Second); c.mustLog != "" && !c.mayDrop && blocked == "" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(r.dir, "made")); err == nil {
+					break // the shell can be late on a busy computer
+				}
+			}
 			r.mu.Lock()
 			shown := strings.Contains(r.output.String(), "SALARY")
 			r.mu.Unlock()

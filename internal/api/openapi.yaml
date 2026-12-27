@@ -291,10 +291,10 @@ paths:
   /api/v1/targets/health-check:
     post:
       tags: [Targets]
-      summary: Fleet-wide concurrent zero-exposure SSH connectivity, host-key pinning, and credential probe (admin)
+      summary: Test the connection of every SSH and RDP target, up to 300 (admin). `not_checked` counts the ones beyond that
       responses:
         "200":
-          description: Fleet health report
+          description: The result for each target
   /api/v1/targets/{id}:
     get:
       tags: [Targets]

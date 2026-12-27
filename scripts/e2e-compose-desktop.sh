@@ -44,7 +44,7 @@ rm your-ca.crt
 
 start_desktops
 say "Open them in the console"
-use_desktops you@example.com.au
+RDP_RESTART_GUACD="cd .. && docker compose restart guacd" use_desktops you@example.com.au
 
 say "Compare the address of a proxy on this server with the deployment guide"
 PROJECT=$(docker compose config --format json | jq -r .name)

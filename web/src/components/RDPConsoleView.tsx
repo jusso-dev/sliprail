@@ -56,6 +56,7 @@ export function RDPConsoleView({ grantId, targetName, eamTier, expiresAt, onBack
   useEffect(() => {
     let disposed = false;
     let endedWithReason = false;
+    let over = false; // the note says why
     const wsURL = buildRDPWebSocketURL(window.location, grantId, 1280, 800, 96);
 
     const parser = new GuacParser();
@@ -118,12 +119,13 @@ export function RDPConsoleView({ grantId, targetName, eamTier, expiresAt, onBack
             break;
           }
           case 'error': {
-            endedWithReason = true;
+            endedWithReason = over = true;
             setStatus('terminated');
             setStatusNote(instr[1] || 'Sliprail ended the session.');
             break;
           }
           case 'disconnect': {
+            over = true;
             setStatus((prev) => (prev === 'terminated' ? 'terminated' : 'disconnected'));
             if (!endedWithReason) setStatusNote('The session has ended.');
             break;
@@ -136,12 +138,15 @@ export function RDPConsoleView({ grantId, targetName, eamTier, expiresAt, onBack
 
     ws.onerror = () => {
       if (disposed) return;
+      over = true;
       setStatus('disconnected');
       setStatusNote('Sliprail did not answer. Check your network, and try again from Requests.');
     };
 
     ws.onclose = () => {
       if (disposed) return;
+      // Without a reason from the server, the last note would still say that the desktop starts.
+      if (!over) setStatusNote('The connection to Sliprail was lost. Open the desktop again from Requests.');
       setStatus((prev) => (prev === 'terminated' ? 'terminated' : 'disconnected'));
     };
 

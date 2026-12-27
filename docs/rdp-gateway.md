@@ -84,7 +84,7 @@ Sliprail tells guacd to check the host's certificate and to use Network Level Au
 
 **With Active Directory Certificate Services**, one group policy does this for all hosts: **Server authentication certificate template**, under **Computer Configuration** > **Administrative Templates** > **Windows Components** > **Remote Desktop Services** > **Remote Desktop Session Host** > **Security**. Give the template the same name and display name, or the hosts [renew their certificates twice a day](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/remote-desktop-server-certificates-renewed).
 
-**For a single host**, import the certificate with its private key into the **Personal** store of the computer (`certlm.msc`). Then tell Remote Desktop to use it, in PowerShell as an administrator:
+**For a single host**, import the certificate with its private key into the **Personal** store of the computer (`certlm.msc`). Then tell Remote Desktop to use it. Run this as an administrator in Windows PowerShell, because PowerShell 7 does not have the second command:
 
 ```powershell
 Get-ChildItem Cert:\LocalMachine\My | Format-List Subject, DnsNameList, NotAfter, Thumbprint
@@ -93,7 +93,7 @@ Get-WmiObject -class "Win32_TSGeneralSetting" -Namespace root\cimv2\terminalserv
   Set-WmiInstance -Arguments @{SSLCertificateSHA1Hash="<thumbprint>"}
 ```
 
-The second command is from [Microsoft's guide](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/remote-desktop-listener-certificate-configurations), which also has the way for older versions of Windows.
+That command is from [Microsoft's guide](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/remote-desktop-listener-certificate-configurations), which also has the way for older versions of Windows.
 
 Then add your authority to the trusted certificates of the Sliprail server. On Debian and Ubuntu:
 
@@ -103,7 +103,7 @@ sudo update-ca-certificates
 sudo docker restart guacd
 ```
 
-With Docker Compose, the last command is `docker compose restart guacd sliprail`. That ends open sessions.
+The last command ends open desktops. With Docker Compose, it is `docker compose restart guacd sliprail`, which ends every open session.
 
 Red Hat Enterprise Linux and Fedora keep the authorities elsewhere. Copy yours to `/etc/pki/ca-trust/source/anchors/`, and run `sudo update-ca-trust`. Then start guacd again with this in place of the last `-v` line of step 2:
 

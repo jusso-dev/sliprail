@@ -37,7 +37,7 @@ start_desktops
 
 say "Open them in the console"
 export SCREENSHOT_DIR=${SCREENSHOT_DIR:-$WORK/screenshots}
-use_desktops you@example.com.au
+RDP_RESTART_GUACD="sudo docker restart guacd" use_desktops you@example.com.au
 
 say "Look at the recordings"
 sudo ls -la /var/lib/sliprail/recordings
