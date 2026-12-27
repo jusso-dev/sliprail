@@ -68,9 +68,18 @@ jobs:
       - name: Race tests with real shells
         run: go test -race -count=1 -timeout 30m -parallel 12 ./internal/sshproxy
 
-  docker-image:
+  # What the README says under "Try it", and then the whole stack: people, sessions, the command line, and a backup.
+  docker-compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build production Docker image
-        run: docker build -t sliprail:ci .
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Start the stack and use it
+        run: |
+          cp .env.example .env
+          ./scripts/e2e-compose-smoke.sh

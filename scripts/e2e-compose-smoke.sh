@@ -9,18 +9,22 @@ if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
 fi
 
 cleanup() {
+  if [[ $? -ne 0 ]]; then # look at this before the stack is gone
+    "${DOCKER_CMD[@]}" compose -p "$PROJECT" ps -a || true
+    "${DOCKER_CMD[@]}" compose -p "$PROJECT" logs --no-color --tail 200 || true
+  fi
   "${DOCKER_CMD[@]}" compose -p "$PROJECT" down -v >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-echo "==> Building and starting Sliprail Docker Compose stack ($PROJECT)..."
+echo "==> Building and starting Sliprail with Docker Compose ($PROJECT)..."
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" down -v >/dev/null 2>&1 || true
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" up -d --build --wait
 
-echo "==> Running full-stack live WebSocket/SSH/RDP/Break-Glass/Compliance E2E suite..."
+echo "==> Running the end-to-end suite against it..."
 SLIPRAIL_E2E_URL="http://127.0.0.1:8080" go test -v -count=1 ./cmd/sliprail -run TestLiveDockerComposeStackE2E
 
-echo "==> Exercising Teleport-style operator CLI (sliprail cli login / whoami / targets / completion / logout) against live container..."
+echo "==> Using the command line as an operator..."
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli login --server http://127.0.0.1:8080 --email alice.operator@acme.demo --demo --session-file /tmp/smoke-cli.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli whoami --session-file /tmp/smoke-cli.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli targets --session-file /tmp/smoke-cli.json
@@ -28,7 +32,7 @@ echo "==> Exercising Teleport-style operator CLI (sliprail cli login / whoami / 
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli completion zsh >/dev/null
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli logout --session-file /tmp/smoke-cli.json
 
-echo "==> Exercising remote auditor & admin CLI (posture, WORM checkpoint, KRL spec, audit query, verify-recordings, and fleet health-check) against live container..."
+echo "==> Using the command line as an auditor and as an administrator..."
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli login --server http://127.0.0.1:8080 --email dave.auditor@acme.demo --demo --session-file /tmp/smoke-aud.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli posture --session-file /tmp/smoke-aud.json >/dev/null
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli audit --severity critical --limit 5 --session-file /tmp/smoke-aud.json >/dev/null
@@ -73,7 +77,7 @@ fi
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli freeze lift --reason "Docker Compose smoke drill complete" --session-file /tmp/smoke-adm.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli logout --session-file /tmp/smoke-adm.json
 
-echo "==> Verifying tamper-evident SQLite audit hash chain, online hot backup, DR restore-check, retention dry-run, and posture doctor CLI inside the running container..."
+echo "==> Checking the audit log, a backup, a restore, and the settings in the running container..."
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail verify-audit --db /data/sliprail.db
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail backup --db /data/sliprail.db --out /tmp/sliprail-smoke-backup.db --overwrite
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail restore-check --db /tmp/sliprail-smoke-backup.db --recordings-dir /data/recordings --vault-key-file /data/vault.key --require-vault-key
@@ -81,4 +85,4 @@ echo "==> Verifying tamper-evident SQLite audit hash chain, online hot backup, D
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail db-stats --db /data/sliprail.db
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail doctor --db /data/sliprail.db --recordings-dir /data/recordings
 
-echo "==> Full Docker Compose E2E smoke test passed."
+echo "==> All of it works."
