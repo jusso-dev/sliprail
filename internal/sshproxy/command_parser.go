@@ -108,6 +108,7 @@ type CommandParser struct {
 	ctrlX      bool               // the last key was Ctrl-X
 	escaped    bool               // Escape was pressed on its own on this line, as for the commands of vi
 	recalls    bool               // since then, a key may have put another command on the line
+	idleRow    int                // the row where a shell has waited at its empty prompt, and nobody typed. What comes there now is not its own
 	noEditorAt string             // the prompt of a shell that has shown that it has no line editor, as a key
 	noEditor   bool               // it has shown that with the keys that are being sent now
 	forgotten  string             // typed since the last Enter, but taken by another program as far as anyone can tell
@@ -178,6 +179,8 @@ const (
 	// promptQuiet is how long a shell shows its prompt and nothing else before it is clear that it has read everything
 	// that was typed for it.
 	promptQuiet = time.Second
+	// idleAtPrompt is how long a shell shows nothing after its prompt before it is clear that it has not filled in the line.
+	idleAtPrompt = 100 * time.Millisecond
 	// maxEarly limits how many such lines wait, as when someone pastes a file into a program.
 	maxEarly = 2000
 )
@@ -191,8 +194,10 @@ var (
 	nextLine = regexp.MustCompile(`^ {0,2}\d{1,3}  $`)
 	yesOrNo  = regexp.MustCompile(`(?i)[\[(]\s*y(es)?\s*/\s*no?\s*[\])]\s*[?:]?\s*$`)
 	// keyQuestion matches a question that a single key can answer. A label such as "Checking the disk: " asks for nothing.
-	keyQuestion = regexp.MustCompile(`\?\s*([\[(][^\])]*[\])]\s*)?$|[\[(][^\])]*/[^\])]*[\])]\s*:?\s*$`)
+	keyQuestion = regexp.MustCompile(`\?\s*([\[(][^\])]*[\])]\s*)?$|[\[(][^\])]*[/-][^\])]*[\])]\s*:?\s*$`)
 	shortAnswer = regexp.MustCompile(`^(?i)(y|yes|n|no|\d{1,2})$`)
+	// earlyAnswer matches what answers one or more questions, such as "yy" or a code of six digits.
+	earlyAnswer = regexp.MustCompile(`^(?i)([yn]{1,3}|yes|no|\d{1,8})$`)
 )
 
 // harmless reports whether a line is the answer to a question that has nothing to do with a secret.
@@ -551,7 +556,7 @@ type enteredLine struct {
 
 // NewCommandParser constructs a new interactive SSH command parser.
 func NewCommandParser() *CommandParser {
-	p := &CommandParser{screen: newScreen(), abandonedAt: -1}
+	p := &CommandParser{screen: newScreen(), abandonedAt: -1, idleRow: -1}
 	p.line.reset()
 	p.screen.beforeNewRow = func() {
 		p.breaks++
@@ -626,6 +631,9 @@ func (p *CommandParser) ObserveOutput(data []byte) {
 	p.noteSteady(now)
 	if p.replyAt.IsZero() {
 		p.replyAt = now
+	}
+	if !p.started && !p.screen.fullScreen && now.Sub(p.lastOutput) >= idleAtPrompt && p.prompts.knows(p.screen.cursor().before) {
+		p.idleRow = p.screen.cursorRow()
 	}
 	wasFullScreen, wasAtShell := p.screen.fullScreen, p.started && p.atShell(p.prompt)
 	p.screen.write(data)
@@ -1333,7 +1341,8 @@ func (p *CommandParser) filledIn() (at screenPos, ok, certain bool) {
 	if !ok {
 		return at, false, false
 	}
-	certain = p.screen.pastes && !p.screen.fullScreen || prompt == p.prompts.last && p.entered.fillsNext
+	// A shell fills in a line together with its prompt. What comes later without a key is from another program, such as a job in the background.
+	certain = p.screen.pastes && !p.screen.fullScreen && p.idleRow != p.screen.first+row || prompt == p.prompts.last && p.entered.fillsNext
 	if !certain && !looksLikePrompt(prompt) {
 		return at, false, false // it can as well be the next question of a program
 	}
@@ -1853,6 +1862,9 @@ func (p *CommandParser) enter() []ExtractedCommand {
 		}
 		if len(commands) == 1 {
 			p.unconfirmed.logged = strings.TrimSuffix(strings.TrimSuffix(commands[0].Command, mismatchedNote), mixedNote)
+			if !wasExact { // after a key such as Up or Tab, what the shell had shown by then counts
+				p.unconfirmed.typed = squeeze(p.unconfirmed.logged)
+			}
 			if commands[0].Command == redactedInput {
 				p.unconfirmed = nil // the answer to a question
 			}
@@ -1994,8 +2006,8 @@ func (p *CommandParser) confirm() {
 		p.unconfirmed = was // a line of several rows is still being drawn
 		return
 	}
-	if (was.blank || was.typed != "" && was.typed != squeeze(text) && strings.HasPrefix(squeeze(text), was.typed)) && !p.wasTyped(text) {
-		// Nobody typed the rest. It can be the output of a job in the background, or a suggestion.
+	if (was.blank || isInterrupted(squeeze(text), was.typed) || strings.Contains(text, "\n") && strings.Contains(was.logged, "\n")) && !p.wasTyped(text) {
+		// Nobody typed the rest. It can be the output of a job in the background, a suggestion, or what fish shows while it searches.
 		p.waiting = append(p.waiting, ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{text}, prompt: was.prompt.before, ran: true, exposed: true})
 		return
 	}
@@ -2225,6 +2237,8 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	case len(shown.text) >= 8 && strings.ContainsAny(shown.text[:1]+shown.text[len(shown.text)-1:], "<>") &&
 		strings.Contains(squeeze(typed), squeeze(strings.Trim(shown.text, "<>"))):
 		return one(typed) // a simple terminal shows only part of a long line, and marks where it goes on
+	case squeeze(keys) == squeeze(typed) && isInterrupted(squeeze(shown.text), squeeze(typed)):
+		return one(typed, shown.text) // the screen has more in one place, which can be the output of a job in the background
 	}
 	return one(shown.text+mismatchedNote, shown.text, typed)
 }

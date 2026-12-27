@@ -43,16 +43,22 @@ func (r *realShell) report(blocked string, alertIsEnough bool) {
 	r.mu.Lock()
 	ran := strings.Contains(r.output.String(), "SALARY-SHOWN")
 	r.mu.Unlock()
-	rows, err := r.pam.ListSessionCommands(context.Background(), "s")
-	if err != nil {
-		r.Fatal(err)
-	}
 	var logged []string
 	alerts := 0
-	for _, row := range rows {
-		logged = append(logged, row.Command)
-		if row.Flagged {
-			alerts++
+	for until := time.Now().Add(4 * time.Second); ; time.Sleep(100 * time.Millisecond) { // an unclear line gets its alert within three seconds
+		rows, err := r.pam.ListSessionCommands(context.Background(), "s")
+		if err != nil {
+			r.Fatal(err)
+		}
+		logged, alerts = nil, 0
+		for _, row := range rows {
+			logged = append(logged, row.Command)
+			if row.Flagged {
+				alerts++
+			}
+		}
+		if !ran || alerts > 0 || time.Now().After(until) {
+			break
 		}
 	}
 	r.Logf("ran=%v blocked=%q alerts=%d logged=%q", ran, blocked, alerts, logged)

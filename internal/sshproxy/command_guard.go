@@ -539,7 +539,9 @@ func (g *CommandGuard) atEndOfInput() (lineOpen, atPrompt, program bool) {
 	// prompt of a shell to the left of it says enough, also if it is another one than before, as after cd.
 	typed := p.started && p.line.String() != ""
 	lineOpen = typed && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits())
-	return lineOpen, typed && looksLikePrompt(p.screen.upToCursor()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+	// Nobody types "yes" or a number as a command, so a shell that is still starting does not have to get it whole.
+	answer := visibleQuestion.MatchString(p.prompt.before) || strings.TrimSpace(p.prompt.before) == "" && earlyAnswer.MatchString(p.line.String())
+	return lineOpen, typed && (looksLikePrompt(p.screen.upToCursor()) || answer), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
 }
 
 // shellWaits reports whether a shell waits at its prompt, with nothing after it. A shell without a line editor has got the line, but does
@@ -561,5 +563,9 @@ func (p *CommandParser) shellWaits() bool {
 // not asked anything yet. If it reads only one key then, Enter would be the answer to its next question.
 func (p *CommandParser) isAnswering() bool {
 	left := p.prompt.before
-	return utf8.RuneCountInString(p.line.String()) != 1 || p.atShell(p.prompt) || looksLikePrompt(left) || keyQuestion.MatchString(left)
+	line := p.line.String()
+	if utf8.RuneCountInString(line) != 1 && (!earlyAnswer.MatchString(line) || strings.TrimSpace(left) != "") {
+		return true // but "yes" on an empty row came before its question
+	}
+	return p.atShell(p.prompt) || looksLikePrompt(left) || keyQuestion.MatchString(left)
 }

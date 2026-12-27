@@ -515,7 +515,7 @@ func TestALineThatIsDrawnAfterEnterIsCorrected(t *testing.T) {
 		late string
 		want []string
 	}{
-		"the rest comes later":       {" status\r\nok\r\nready$ ", []string{"git", "git status" + confirmedNote}},
+		"the rest comes later":       {" status\r\nok\r\nready$ ", []string{"git", unclearInput}}, // it looks the same as the output of another program,
 		"nothing more comes":         {"\r\nok\r\nready$ ", []string{"git"}},
 		"the output looks like more": {"\r\ngit status\r\nready$ git status", []string{"git"}},
 		"a right prompt":             {strings.Repeat(" ", 64) + "[prod]\r\nready$ ", []string{"git"}},

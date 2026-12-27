@@ -1,7 +1,6 @@
 package sshproxy
 
 import (
-	"bytes"
 	"sync/atomic"
 	"time"
 )
@@ -50,9 +49,7 @@ func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int6
 	}
 }
 
-// isEchoOfCtrlD reports whether the terminal has only shown Ctrl-D, as macOS and the BSDs do. That is not new output. Otherwise Sliprail
-// types it again and again while a shell starts, and the second one means that a line without an end is over.
-func isEchoOfCtrlD(output []byte) bool {
-	rest, ok := bytes.CutPrefix(output, []byte("^D"))
-	return ok && len(bytes.Trim(rest, "\b")) == 0
-}
+// isEchoOfCtrlD reports whether the terminal has only shown Ctrl-D while it collects a line, as macOS and the BSDs do. They move the cursor
+// back after it. That is not new output. Otherwise Sliprail types it again and again while a shell starts, and the second one means that a
+// line without an end is over. Without the way back, a program has read the key, and may want another.
+func isEchoOfCtrlD(output []byte) bool { return string(output) == "^D\b\b" }
