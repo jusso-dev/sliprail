@@ -393,10 +393,28 @@ func (g *Gateway) handleBastionConn(ctx context.Context, rawConn net.Conn, hostS
 		return &ssh.Permissions{Extensions: map[string]string{"grant_id": pt.grantID}}, nil
 	}
 
+	// Clients begin with this method, and then ask the person for a password. Nothing else can help if the name is a ticket that does not work,
+	// so the connection ends there, and counts as one failure instead of five.
+	var client ssh.ServerPreAuthConn
+	explain := func(message string) {
+		if client != nil {
+			_ = client.SendAuthBanner("[SLIPRAIL] " + message + "\n")
+		}
+	}
 	srvCfg := &ssh.ServerConfig{
-		NoClientAuth: true,
+		PreAuthConnCallback: func(c ssh.ServerPreAuthConn) { client = c },
+		NoClientAuth:        true,
 		NoClientAuthCallback: func(c ssh.ConnMetadata) (*ssh.Permissions, error) {
-			return validateUserToken(c.User())
+			perms, err := validateUserToken(c.User())
+			switch {
+			case err == nil:
+				return perms, nil
+			case strings.HasPrefix(c.User(), bastionTicketPrefix):
+				explain(ticketRefused)
+				return nil, &ssh.PartialSuccessError{} // no method is left
+			}
+			explain(ticketNeeded)
+			return nil, err
 		},
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 			if strings.HasPrefix(c.User(), bastionTicketPrefix) {
@@ -405,6 +423,9 @@ func (g *Gateway) handleBastionConn(ctx context.Context, rawConn net.Conn, hostS
 			return validateUserToken(string(pass))
 		},
 		KeyboardInteractiveCallback: func(c ssh.ConnMetadata, _ ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			if !strings.HasPrefix(c.User(), bastionTicketPrefix) {
+				return nil, errors.New("the name is not a ticket") // it has been counted already, when the client began
+			}
 			return validateUserToken(c.User())
 		},
 	}

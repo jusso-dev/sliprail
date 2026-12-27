@@ -63,6 +63,12 @@ func noHostKey(target pam.Target) string {
 	return target.Name + " cannot be used yet, because its host key is not saved. Ask an administrator to edit it under Targets."
 }
 
+// What someone reads who connects with a ticket that does not work, or without one.
+const (
+	ticketRefused = "This ticket does not work. A ticket opens one session, within two minutes. For a new one, open Requests in Sliprail and select \"Use my SSH client\"."
+	ticketNeeded  = "You need a ticket to connect. Open Requests in Sliprail, select \"Use my SSH client\", and run the command that it shows."
+)
+
 // noSlot says why there is no room for another session.
 func noSlot(target pam.Target, conflict *SlotConflict) string {
 	switch conflict.Kind {
