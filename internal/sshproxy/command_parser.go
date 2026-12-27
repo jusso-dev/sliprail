@@ -573,8 +573,14 @@ func NewCommandParser() *CommandParser {
 			row := s.row
 			s.row, s.col = row-1, len(s.rows[row-1].cells)
 			defer func() { s.row, s.col = row, 0 }()
+			p.confirm()
+			return
 		}
+		was := p.unconfirmed
 		p.confirm()
+		if was != nil && len(p.waiting) == 0 && p.unconfirmed == nil {
+			p.unconfirmed = was // fish 4 writes out an abbreviation only now, before it goes to the next row
+		}
 	}
 	p.screen.beforeChange = func() { p.watchEarly(false) }
 	return p

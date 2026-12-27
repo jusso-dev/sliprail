@@ -6,16 +6,19 @@ import (
 )
 
 // The shell writes more into the line than was typed. What ran must be in the log, or there must be an alert.
-// If the shell adds whole rows and no rule matches them, the log has only what was typed, because the rows look like the output of a job.
+// If the shell adds whole rows and no rule matches them, the log can lack them, because they look like the output of a job.
 func TestShellAddsToTheLine(t *testing.T) {
 	onlyLinux(t)
 	for name, c := range map[string]struct{ shell, setup, keys, want string }{
-		"fish, at Enter":      {"fish", `abbr -a g "git --version"\n"true ledger"`, "g", "ledger"},
-		"fish, output only":   {"fish", `true`, "seq 3", "seq 3"},
-		"fish, wide":          {"fish", `abbr -a g "git --version ledger ` + rowsPad(80) + `"`, "g x", "ledger"},
-		"zsh widget, one row": {"zsh", `x() { [[ $LBUFFER == g ]] && LBUFFER='git ledger'; zle self-insert }; zle -N x; bindkey ' ' x`, "g x", "ledger"},
-		"fish, blocked":       {"fish", `abbr -a g "git --version"\n"true pay"roll.csv`, "g x", "BLOCK"},
-		"zsh, blocked":        {"zsh", `x() { [[ $LBUFFER == g ]] && LBUFFER=$'git one\ntrue pay''roll.csv'; zle self-insert }; zle -N x; bindkey ' ' x`, "g x", "BLOCK"},
+		"fish, at Enter":                       {"fish", `abbr -a g "git --version"\n"true ledger"`, "g", "ledger"},
+		"fish, one row, at Enter":              {"fish", `abbr -a gs "true ledger"`, "gs", "ledger"},
+		"fish, one row, output, at Enter":      {"fish", `abbr -a gs "seq 3 # ledger"`, "gs", "ledger"},
+		"fish, adds letters, output, at Enter": {"fish", `abbr -a s "seq 3 # ledger"`, "s", "ledger"},
+		"fish, output only":                    {"fish", `true`, "seq 3", "seq 3"},
+		"fish, wide":                           {"fish", `abbr -a g "git --version ledger ` + rowsPad(80) + `"`, "g x", "ledger"},
+		"zsh widget, one row":                  {"zsh", `x() { [[ $LBUFFER == g ]] && LBUFFER='git ledger'; zle self-insert }; zle -N x; bindkey ' ' x`, "g x", "ledger"},
+		"fish, blocked":                        {"fish", `abbr -a g "git --version"\n"true pay"roll.csv`, "g x", "BLOCK"},
+		"zsh, blocked":                         {"zsh", `x() { [[ $LBUFFER == g ]] && LBUFFER=$'git one\ntrue pay''roll.csv'; zle self-insert }; zle -N x; bindkey ' ' x`, "g x", "BLOCK"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -29,6 +32,7 @@ func TestShellAddsToTheLine(t *testing.T) {
 			blocked := r.typeKeys("\r") != nil
 			rowsPlay(r, "WAIT 900ms")
 			log := earlyShell(t, r)
+			t.Logf("the log has %s, with %d alerts", entries(log), log.alerts())
 			if c.want == "BLOCK" {
 				if !blocked && log.alerts() == 0 {
 					t.Errorf("PASSED: the rule did not see what ran")
