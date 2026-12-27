@@ -154,7 +154,7 @@ var testPath = sync.OnceValue(func() string {
 
 // patience is how long a test waits for a program. The Python of macOS looks for itself first, which can take more than ten
 // seconds on a busy computer.
-const patience = 45 * time.Second
+const patience = 90 * time.Second
 
 // waitFor waits until the shell has printed something at least n times.
 func (r *realShell) waitFor(want string, n int) {

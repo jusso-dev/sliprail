@@ -88,6 +88,7 @@ type CommandParser struct {
 	unsent      bool // the host has not been sent the latest keys yet
 	lastEnter   time.Time
 	lastOutput  time.Time
+	replyAt     time.Time       // when the host first wrote something after the latest keys
 	entered     enteredLine     // the last line that was entered
 	unconfirmed *enteredCommand // set until the shell has gone to the next row
 	reaction    time.Duration   // how long the host has recently taken to show a key
@@ -116,6 +117,7 @@ type CommandParser struct {
 	breaks     int                // how many line breaks the host has written
 	promptIdle bool               // a shell shows its prompt and nothing after it
 	statement  bool               // the last line was a part of a statement in SQL*Plus
+	mixed      mixedText
 }
 
 type keyState int
@@ -288,7 +290,7 @@ func (p *CommandParser) watchEarly(finished bool) {
 		}
 		ask(text)
 		// A shell says in this way that it reads a line, whatever its prompt is. Or this is a prompt that has come back.
-		p.promptIdle = s.reads() || slices.ContainsFunc(open, func(e *earlyLine) bool {
+		p.promptIdle = p.shellReads(s.cursor().before) || slices.ContainsFunc(open, func(e *earlyLine) bool {
 			return e.shownAt != "" && promptKey(e.shownAt) == promptKey(s.cursor().before)
 		})
 		return
@@ -348,7 +350,7 @@ func (p *CommandParser) shownAgain(open []*earlyLine, text, rest string, atPromp
 		case !ok:
 		case strings.TrimSpace(left) == "":
 			// With an empty prompt, only the marks tell that a shell has read it. It must have begun to read since.
-			if !asked && e.pasteModes != s.pasteModes && (s.reads() || s.readRow == s.cursorRow()) && found < 0 {
+			if !asked && p.prompts.provesShell(left) && e.pasteModes != s.pasteModes && (s.reads() || s.readRow == s.cursorRow()) && found < 0 {
 				found = i
 			}
 		case looksLikePrompt(left) && hasName(left) && !secretQuestion.MatchString(left) && (foundAt < 0 || len(e.letters) > len(open[foundAt].letters)):
@@ -567,6 +569,10 @@ func (p *CommandParser) ObserveOutput(data []byte) {
 	if p.lastKeys.After(p.lastOutput) && p.lastKeys.After(p.lastEnter) { // the first answer to some keys
 		p.reaction = max(p.reaction*3/4, min(now.Sub(p.lastKeys), 2*time.Second))
 	}
+	p.noteSteady(now)
+	if p.replyAt.IsZero() {
+		p.replyAt = now
+	}
 	wasFullScreen, wasAtShell := p.screen.fullScreen, p.started && p.atShell(p.prompt)
 	p.screen.write(data)
 	p.lastOutput = now
@@ -702,7 +708,7 @@ func (p *CommandParser) atShell(at screenPos) bool {
 func (p *CommandParser) keysSent() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.lastKeys, p.unsent = time.Now(), false
+	p.lastKeys, p.replyAt, p.unsent = time.Now(), time.Time{}, false
 }
 
 const (
@@ -1018,6 +1024,7 @@ func isEnter(r rune) bool { return r == '\r' || r == '\n' }
 
 func (p *CommandParser) key(r rune) (commands []ExtractedCommand) {
 	commands, p.waiting = p.waiting, nil
+	p.findMixed()
 	if p.collects && !p.started {
 		p.beginLine()
 		p.pasted = 0
@@ -1151,7 +1158,7 @@ func (p *CommandParser) beginLine() {
 		} else if ok {
 			p.prompt.known, p.prompt.onText, p.line.exact, p.line.edited = false, true, false, true
 		}
-		p.prompt.reads = p.screen.reads()
+		p.prompt.reads = p.shellReads(p.prompt.before)
 		p.panes = p.panes || p.screen.fullScreen && (p.prompt.clear && p.prompts.knows(p.prompt.before) || p.screen.hasPaneStatus())
 		if p.panes && !p.atShell(p.prompt) {
 			p.prompt.known = false // another program, or a shell that is still busy
@@ -1280,6 +1287,9 @@ func (p *CommandParser) mightRun(keepsLine, inEditor bool) []ExtractedCommand {
 	}
 	if p.line.unsure { // the text that was typed can be gone, as after dd in vi
 		c.also, c.hints = nil, append(c.hints, typed)
+	}
+	if !p.line.exact {
+		c = p.mixed.mark(c)
 	}
 	s := p.screen
 	p.mayHaveRun = &pendingLine{ExtractedCommand: c, entered: p.whereEntered(), at: time.Now(), line: p.lineNumber(), last: s.first + s.lineEnd(),
@@ -1623,7 +1633,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	if canCheck && len(commands) < 2 {
 		p.unconfirmed = &enteredCommand{prompt: prompt}
 		if len(commands) == 1 {
-			p.unconfirmed.logged = strings.TrimSuffix(commands[0].Command, mismatchedNote)
+			p.unconfirmed.logged = strings.TrimSuffix(strings.TrimSuffix(commands[0].Command, mismatchedNote), mixedNote)
 			if commands[0].Command == redactedInput {
 				p.unconfirmed = nil // the answer to a question
 			}
@@ -1684,14 +1694,21 @@ func (p *CommandParser) isBehindPrompt() bool {
 		return false
 	}
 	// A program can show "> " too, below a question. A shell shows it directly below the line before, for the rest of a command.
-	return hasName(left) || p.prompts.knows(left) || p.entered.row == p.screen.first+p.screen.lineStart()-1
+	below := p.entered.row == p.screen.first+p.screen.lineStart()-1
+	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || below && restOfCommand.MatchString(left)
+}
+
+// shellReads reports whether a shell says that it reads a line here. Any program with a line editor sends the same marks, such as
+// a script that asks with "read -e", so the prompt to the left of the line must fit too.
+func (p *CommandParser) shellReads(left string) bool {
+	return p.screen.reads() && p.prompts.provesShell(left)
 }
 
 // shellHas reports whether the cursor's line is the prompt of a shell and then this text. The keys that came before the
 // prompt can be to the left of it. With a prompt of only "# ", anything else there can be a progress report.
 func (p *CommandParser) shellHas(line, keys string) bool {
 	letters := []rune(squeeze(line))
-	if _, shown := cutLine(p.screen.span(p.screen.lineStart(), 0, p.screen.row, p.screen.cursorCol()), letters); shown && p.screen.reads() {
+	if left, shown := cutLine(p.screen.span(p.screen.lineStart(), 0, p.screen.row, p.screen.cursorCol()), letters); shown && p.shellReads(left) {
 		return true
 	}
 	before, rest, ok := p.splitAtPrompt(p.screen.span(p.screen.lineStart(), 0, p.screen.lineEnd(), -1))
@@ -1745,7 +1762,7 @@ func (p *CommandParser) confirm() {
 func (p *CommandParser) startLine() {
 	p.line.reset()
 	p.started, p.tentative, p.prompt, p.abandonedAt, p.pasted, p.wasShown = false, false, screenPos{}, -1, 0, false
-	p.ctrlX, p.escaped, p.recalls = false, false, false
+	p.ctrlX, p.escaped, p.recalls, p.mixed = false, false, false, mixedText{}
 	if was := p.mayHaveRun; was != nil {
 		p.mayHaveRun = nil
 		p.waiting = append(p.waiting, was.unknown())
@@ -1753,7 +1770,14 @@ func (p *CommandParser) startLine() {
 }
 
 // enterLine works out what a line says when it is entered, and starts a new one.
-func (p *CommandParser) enterLine() []ExtractedCommand {
+func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
+	if mixed := p.mixed; mixed.found && !p.line.exact {
+		defer func() {
+			for i, c := range commands {
+				commands[i] = mixed.mark(c)
+			}
+		}()
+	}
 	if !p.started || len(p.line.keys) == 0 {
 		if at, ok, certain := p.filledIn(); ok {
 			p.prompt, p.started, p.line.exact, p.line.keys = at, true, false, append(p.line.keys, '^', 'M')

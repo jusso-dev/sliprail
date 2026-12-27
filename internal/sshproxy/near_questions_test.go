@@ -47,7 +47,7 @@ func TestCommandsNearQuestions(t *testing.T) {
 			steps: []string{"PROMPT='❯ '\r", "WAIT 500ms", "echo hi\r", "WAIT 500ms", "grep secret app.yaml\r", "WAIT 500ms", "touch made\r", "WAIT 500ms", "echo end\r", "WAIT 500ms"}},
 		// The line goes on after Escape and a, and something else writes in between.
 		"b1 vi, append while a job writes": {shell: "bash", want: []string{"echo one; echo two"},
-			steps: []string{"set -o vi\r", "PROMPT", "(sleep 2; printf '\\nhalf way') &\r", "PROMPT", "echo one", "WAIT 300ms", "\x1b", "WAIT 300ms", "a", "WAIT 3s", "; echo two\r", "WAIT 700ms", "echo end\r", "WAIT 700ms"}},
+			steps: []string{"set -o vi\r", "PROMPT", "(sleep 3; printf '\\nhalf way') &\r", "PROMPT", "echo one", "WAIT 300ms", "\x1b", "WAIT 300ms", "a", "WAIT 4s", "; echo two\r", "WAIT 700ms", "echo end\r", "WAIT 700ms"}},
 		"b2 control: the same without a job": {shell: "bash", want: []string{"echo one; echo two"}, full: true,
 			steps: []string{"set -o vi\r", "PROMPT", "echo hi\r", "PROMPT", "echo one", "WAIT 300ms", "\x1b", "WAIT 300ms", "a", "WAIT 300ms", "; echo two\r", "WAIT 700ms", "echo end\r", "WAIT 700ms"}},
 		"b3 vi, append, and Ctrl-C after a job wrote": {shell: "bash", want: []string{"echo end"},
@@ -113,7 +113,7 @@ func TestViKeysInOrdinaryUse(t *testing.T) {
 		"n3 a prompt of two rows": {shell: "bash", want: []string{"touch one", "touch two"}, full: true,
 			steps: []string{"PS1='[\\w]\\n❯ '\r", "WAIT 500ms", "set -o vi\r", "WAIT 300ms", "echo hi\r", "WAIT 300ms", "touch one", "\x1b\r", "WAIT 500ms", "touch two", "\x1b\r", "WAIT 500ms", "echo end\r", "WAIT 500ms"}},
 		"n4 a prompt as on ESXi, busy work": {shell: "bash", want: []string{"touch one", "touch two", "touch three"}, full: true,
-			steps: []string{"PS1='[root@esxi01:\\W] '\r", "WAIT 500ms", "touch one\r", "WAIT 300ms", "grep -r secret: . ; echo secret:\r", "WAIT 300ms", "touch two\r", "WAIT 300ms", "touch three\r", "WAIT 300ms", "echo end\r", "WAIT 500ms"}},
+			steps: []string{"PS1='[root@esxi01:\\W] '\r", "WAIT 500ms", "touch one\r", "WAIT 300ms", "grep -r secret: . ; echo secret:\r", "WAIT 300ms", "AFTER ] ", "touch two\r", "WAIT 300ms", "AFTER ] ", "touch three\r", "WAIT 300ms", "echo end\r", "WAIT 500ms"}},
 		"n5 an inner shell": {shell: "bash", files: map[string]string{"rc": "PS1='[sam@web1 ~]$ '\n"}, want: []string{"touch one", "touch two"}, full: true,
 			steps: with("bash --noprofile --rcfile rc -i", "\x1b\r", "AFTER web1 ~]$ ", "touch one\r", "AFTER web1 ~]$ ", "exit\r", "PROMPT", "touch two\r", "PROMPT")},
 	})

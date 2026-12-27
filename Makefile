@@ -16,7 +16,7 @@ build-go:
 build: build-web build-go
 
 test-go:
-	go test -race -count=1 ./...
+	go test -race -count=1 -timeout 30m ./...
 
 test-web:
 	cd web && pnpm typecheck && pnpm test

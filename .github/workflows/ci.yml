@@ -41,7 +41,7 @@ jobs:
       - name: Go vet, race tests, copy hygiene, and build
         run: |
           go vet ./...
-          go test -race -count=1 ./...
+          go test -race -count=1 $(go list ./... | grep -v /internal/sshproxy)
           go build -trimpath -o bin/sliprail ./cmd/sliprail
 
       - name: Known vulnerabilities in dependencies
@@ -50,6 +50,23 @@ jobs:
       - name: Browser test
         working-directory: web
         run: pnpm test:browser
+
+  # These tests type into real shells and mostly wait for them, so many run at the same time.
+  ssh-sessions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install the shells
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh tcsh tmux fish
+
+      - name: Race tests with real shells
+        run: go test -race -count=1 -timeout 30m -parallel 12 ./internal/sshproxy
 
   docker-image:
     runs-on: ubuntu-latest

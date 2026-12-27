@@ -67,8 +67,10 @@ func runProof(t *testing.T, cases map[string]proofCase) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			for _, step := range c.steps {
-				if program, _, _ := strings.Cut(strings.TrimSpace(step), " "); strings.HasPrefix(program, "/") {
+				if program, _, _ := strings.Cut(strings.TrimSpace(step), " "); strings.HasPrefix(program, "/") || program == "ssh-keygen" || program == "openssl" {
 					needs(t, program)
+				} else if strings.Contains(step, "| git ") {
+					needs(t, "git")
 				} else if program == "DOCKER" && os.Getenv("SLIPRAIL_TEST_CONTAINERS") == "" {
 					t.Skip("needs SLIPRAIL_TEST_CONTAINERS=1")
 				}
@@ -90,6 +92,7 @@ su postgres -c "PATH=$PATH:/usr/lib/postgresql/16/bin; initdb -D /tmp/db -A trus
 			case "bash", "zsh":
 				r = shellWithFiles(t, c.shell, files)
 			case "tcsh":
+				needs(t, "tcsh")
 				r = startRealShell(t, "dash", "-c", `echo 'set prompt = "ready$ "' > .tcshrc; exec tcsh -i`)
 			default:
 				r = startRealShell(t, c.shell, "-i")
@@ -154,7 +157,7 @@ func TestEarlyProofSecrets(t *testing.T) {
 			files: map[string]string{"ask": "printf 'Connecting to vault: '; sleep 9; echo; " + ask},
 			steps: []string{"echo hi\r", "PROMPT", "bash ask\r", "SEE Connecting", "hunter2\r", "WAIT 300ms", "\x1a", "PROMPT", proofIdle, "echo end\r", "PROMPT"}},
 		"a6 Ctrl-backslash after a label": {shell: "bash", never: "hunt", alerts: 9,
-			files: map[string]string{"ask": "printf 'Connecting to vault: '; sleep 9; echo; " + ask},
+			files: map[string]string{"ask": "trap 'exit 3' QUIT; printf 'Connecting to vault: '; sleep 9; echo; " + ask}, // bash 5 goes on without the trap
 			steps: []string{"echo hi\r", "PROMPT", "bash ask\r", "SEE Connecting", "hunter2\r", "WAIT 300ms", "\x1c", "PROMPT", proofIdle, "echo end\r", "PROMPT"}},
 		"a7 control: Ctrl-C after a label": {shell: "bash", never: "hunt", alerts: 9,
 			files: map[string]string{"ask": "printf 'Connecting to vault: '; sleep 9; echo; " + ask},

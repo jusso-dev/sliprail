@@ -135,6 +135,9 @@ How to read the commands
   [REDACTED: ...]     The log leaves this line out, because it may be a password. The recording shows what was on the
                       screen at that time.
   [may have run]      A key was pressed that runs the line in some programs. Nothing showed whether it did.
+  [another program    Something else wrote to the screen while someone edited this line, such as a job in the background. The
+  may have written    shell may have run it without that text. Compare it with the recording.
+  a part of this]
   [this is what ran]  The target showed the whole line only after Enter, so this corrects the entry before it.
 `)
 	return b.String()

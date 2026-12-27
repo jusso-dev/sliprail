@@ -15,6 +15,7 @@ type promptBook struct {
 
 	at, line string // where the last line was entered, whatever that was, and the line
 	asked    bool   // a question for a secret came after that
+	emptied  bool   // the last command at a prompt with a name took the prompt away, as "PS1=" does
 }
 
 const (
@@ -57,10 +58,34 @@ func promptKey(prompt string) string {
 		return ""
 	case strings.Trim(shape, "w :?") == "" && !place.MatchString(prompt):
 		return "=" + prompt
-	case strings.HasSuffix(strings.TrimSpace(shape), ">") && strings.Trim(shape, "w :()[]>") == "" && !strings.ContainsAny(prompt, "/~"):
-		return "=" + prompt // of a client, such as "orders> ". Another program can ask in the same way, as in "vault> "
+	case isClientPrompt(prompt):
+		return "=" + prompt // another program can ask in the same way, as in "vault> "
 	}
 	return shape
+}
+
+// restOfCommand matches what shells show when a command goes on in the next line: "> ", or in zsh what it waits for, such as "for> ".
+var restOfCommand = regexp.MustCompile(`^((for|foreach|while|until|repeat|if|then|else|elif|elif-then|case|select|function|quote|dquote|bquote|dollar-quote|errorquote|cmdsubst|mathsubst|procsubst|braceparam|pipe|errpipe|cmdand|cmdor|heredoc|heredocd|subsh|cursh|array|math|cond|always) ?)*> *$`)
+
+// emptiesPrompt matches a command that leaves a shell without a prompt.
+var emptiesPrompt = regexp.MustCompile(`(^|[;&]\s*)(export\s+)?(PS1|PROMPT|prompt)=(''|"")?\s*($|[;&])`)
+
+// isClientPrompt matches the prompts of database clients and the like, such as "orders> ": only words, and then ">".
+func isClientPrompt(prompt string) bool {
+	shape := promptShape(prompt)
+	return strings.HasSuffix(strings.TrimSpace(shape), ">") && strings.Trim(shape, "w :()[]>") == "" && !strings.ContainsAny(prompt, "/~")
+}
+
+// provesShell reports whether a prompt shows by itself that a shell reads the line after it. With nothing or only ">" to the left,
+// or with a name and ">", it can as well be a script that asks for something. Then a shell must have used that prompt before.
+func (b *promptBook) provesShell(prompt string) bool {
+	if b.knows(prompt) {
+		return true
+	}
+	if strings.TrimSpace(prompt) == "" { // a shell without a prompt. Where one with a prompt runs, this is something else
+		return !hasName(b.last) || b.emptied
+	}
+	return strings.Trim(strings.TrimSpace(prompt), ">›") != "" && !isClientPrompt(prompt)
 }
 
 // promptShape replaces each name in a prompt, so that it stays the same when the folder or the time changes.
@@ -109,7 +134,12 @@ func (b *promptBook) learn(prompt, line string) {
 }
 
 // entered notes where a line was entered.
-func (b *promptBook) entered(at, line string) { b.at, b.line, b.asked = at, line, false }
+func (b *promptBook) entered(at, line string) {
+	if hasName(at) {
+		b.emptied = emptiesPrompt.MatchString(line)
+	}
+	b.at, b.line, b.asked = at, line, false
+}
 
 // knows reports whether commands have been entered at a prompt like this one.
 func (b *promptBook) knows(prompt string) bool {

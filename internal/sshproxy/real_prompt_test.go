@@ -38,7 +38,11 @@ func (r *realShell) play(steps ...string) (blockedAt string) {
 			}
 			socket := fmt.Sprintf("/tmp/slp-tmux-%d", rand.Int())
 			r.Cleanup(func() { _ = exec.Command(bin, "-S", socket, "kill-server").Run(); _ = os.Remove(socket) })
-			r.typeKeys(bin + " -S " + socket + " -f /dev/null new-session 'bash --noprofile --norc -i' ';' set -g mouse on\r")
+			// If bash is also what tmux starts programs with, it drops the prompt that the tests set.
+			if err := os.WriteFile(filepath.Join(r.dir, "pane"), []byte("PS1='ready$ ' exec bash --noprofile --norc -i"), 0o600); err != nil {
+				r.Fatal(err)
+			}
+			r.typeKeys(bin + " -S " + socket + " -f /dev/null new-session 'sh ./pane' ';' set -g mouse on\r")
 			r.waitForCursorAfter("ready$ ")
 			continue
 		}
