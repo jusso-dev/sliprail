@@ -1,0 +1,44 @@
+name: Known vulnerabilities
+
+# Compares what Sliprail ships with the public lists of vulnerabilities, every week and when a dependency changes.
+on:
+  schedule:
+    - cron: "17 20 * * 0" # Monday morning in Sydney
+  push:
+    branches: [main]
+    paths: [go.mod, go.sum, web/package.json, web/pnpm-lock.yaml, .github/workflows/vulnerabilities.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      # Only what the program can really reach counts, also in the standard library of Go.
+      - name: Go
+        run: |
+          mkdir -p internal/webui/dist && touch internal/webui/dist/index.html
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Console
+        if: always()
+        run: pnpm --dir web audit --prod

@@ -19,7 +19,7 @@ COPY internal/ ./internal/
 COPY --from=web-builder /src/web/dist/ ./internal/webui/dist/
 RUN go build -trimpath -ldflags="-s -w" -o /out/sliprail ./cmd/sliprail
 
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata \
   && addgroup -S -g 101 sliprail \
   && adduser -S -u 100 -G sliprail -h /data sliprail \
