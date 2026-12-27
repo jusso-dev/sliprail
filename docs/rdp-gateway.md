@@ -58,7 +58,7 @@ sudo docker run -d --name guacd --restart unless-stopped \
   --cap-drop ALL --security-opt no-new-privileges \
   -p 127.0.0.1:4822:4822 \
   -v /var/lib/sliprail/recordings:/var/lib/sliprail/recordings \
-  -v /etc/ssl/certs:/etc/ssl/certs:ro \
+  -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro \
   guacamole/guacd:1.6.0
 ```
 
@@ -91,6 +91,14 @@ sudo docker restart guacd
 ```
 
 With Docker Compose, the last command is `docker compose restart guacd`.
+
+Red Hat Enterprise Linux and Fedora keep the authorities elsewhere. Copy yours to `/etc/pki/ca-trust/source/anchors/`, and run `sudo update-ca-trust`. Then start guacd again with this in place of the last `-v` line of step 2:
+
+```sh
+  -v /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/ssl/certs/ca-certificates.crt:ro
+```
+
+With Docker Compose, add `SLIPRAIL_CA_BUNDLE=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` to `.env` instead.
 
 ### 5. Add the target and try it
 

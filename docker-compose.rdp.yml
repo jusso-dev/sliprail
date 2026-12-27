@@ -45,8 +45,9 @@ services:
         target: /data/recordings
         volume:
           subpath: recordings
-      # The certificate authorities of this server. The desktops need a certificate from one of them.
-      - "${SLIPRAIL_CA_CERTS:-/etc/ssl/certs}:/etc/ssl/certs:ro"
+      # The certificate authorities of this server. The desktops need a certificate from one of them. The path is the one of Debian and
+      # Ubuntu. For Red Hat Enterprise Linux and Fedora, see docs/rdp-gateway.md.
+      - "${SLIPRAIL_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}:/etc/ssl/certs/ca-certificates.crt:ro"
     healthcheck: # the one of the image says nothing for five minutes
       test: ["CMD", "nc", "-z", "127.0.0.1", "4822"]
       interval: 15s

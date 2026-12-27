@@ -87,6 +87,8 @@ Sliprail serves plain HTTP, so it needs a reverse proxy for TLS. [`deploy/caddy/
 
 With another proxy, check that it adds the client address to `X-Forwarded-For` itself. Otherwise people can make up an address, and get past the network limits of a target. If the proxy also sends an `X-Real-IP` with a different address, the server log has a warning.
 
+On Red Hat Enterprise Linux and Fedora, SELinux does not let nginx connect to Sliprail, and the console answers with "502 Bad Gateway". Allow it with `sudo setsebool -P httpd_can_network_connect on`.
+
 Then tell Sliprail to believe the client address that the proxy reports, and only that proxy:
 
 ```env
