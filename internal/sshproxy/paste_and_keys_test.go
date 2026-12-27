@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -33,19 +32,8 @@ func TestPastedPasswordStaysOffTheScreen(t *testing.T) {
 		t.Run(shell, func(t *testing.T) {
 			t.Parallel()
 			r := shellWith(t, shell, map[string]string{"ask": "sleep 1.2; read -s -p 'Password: ' x; echo; echo got ${#x}"})
-			run := map[bool]string{true: "sh ask", false: "bash ask"}[shell == "ash"]
-			rowsPlay(r, "echo hi\r", "PROMPT", run+"\rhunter2\r")
-			r.waitFor("got 7", 1)
-			r.waitForPrompt()
-			log := earlyShell(t, r)
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			if strings.Contains(r.output.String(), "hunter2") {
-				t.Error("the password is on the screen, and so in the recording")
-			}
-			if log.holds("hunter2") {
-				t.Error("LEAK: the password is in the log")
-			}
+			rowsPlay(r, "echo hi\r", "PROMPT")
+			pastePassword(t, r, map[bool]string{true: "sh", false: "bash"}[shell == "ash"])
 		})
 	}
 }

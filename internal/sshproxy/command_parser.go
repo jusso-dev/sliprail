@@ -109,6 +109,7 @@ type CommandParser struct {
 	escaped    bool               // Escape was pressed on its own on this line, as for the commands of vi
 	recalls    bool               // since then, a key may have put another command on the line
 	noEditorAt string             // the prompt of a shell that has shown that it has no line editor, as a key
+	noEditor   bool               // it has shown that with the keys that are being sent now
 	forgotten  string             // typed since the last Enter, but taken by another program as far as anyone can tell
 	echoedText bool               // the terminal has shown the forgotten text, so a shell without a line editor may run it
 	blanks     int                // how often Enter was pressed on its own since the shell last waited, before its prompt came
@@ -187,8 +188,10 @@ var (
 	visibleQuestion = regexp.MustCompile(`(?i)[:?]\s*([\[(][^\])]*[\])]\s*)?$|[\[(]\s*(y|yes|n|no)\b[^\])]*[\])]\s*$`)
 	nameQuestion    = regexp.MustCompile(`(?i)\b(user ?name( for '[^']*')?|user|login( as)?|e-?mail( address)?|account|name)(\s*[\[(][^\])]*[\])])*\s*:\s*$|^enter (the )?file in which to save the key[^:]*:\s*$`)
 	// nextLine matches the prompt of SQL*Plus for the next line of a statement.
-	nextLine    = regexp.MustCompile(`^ {0,2}\d{1,3}  $`)
-	yesOrNo     = regexp.MustCompile(`(?i)[\[(]\s*y(es)?\s*/\s*no?\s*[\])]\s*[?:]?\s*$`)
+	nextLine = regexp.MustCompile(`^ {0,2}\d{1,3}  $`)
+	yesOrNo  = regexp.MustCompile(`(?i)[\[(]\s*y(es)?\s*/\s*no?\s*[\])]\s*[?:]?\s*$`)
+	// keyQuestion matches a question that a single key can answer. A label such as "Checking the disk: " asks for nothing.
+	keyQuestion = regexp.MustCompile(`\?\s*([\[(][^\])]*[\])]\s*)?$|[\[(][^\])]*/[^\])]*[\])]\s*:?\s*$`)
 	shortAnswer = regexp.MustCompile(`^(?i)(y|yes|n|no|\d{1,2})$`)
 )
 
@@ -343,11 +346,8 @@ func (p *CommandParser) findFilledIn() {
 	if rest == "" || p.unconfirmed != nil || slices.ContainsFunc(p.early, func(e earlyLine) bool { return !e.decided || e.logged }) {
 		return // it was only Enter, or something else looks after it
 	}
-	filledIn := ExtractedCommand{Command: rest + confirmedNote, also: []string{rest}, prompt: p.prompts.last, ran: true}
-	if s.readRow != s.first+s.lineStart() { // without the mark of a shell, a program can have shown the prompt too
-		filledIn = ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{rest}, prompt: p.prompts.last, ran: true, exposed: true}
-	}
-	p.waiting = append(p.waiting, filledIn)
+	// A program can have shown the prompt too, and even the marks of a shell, as with the file that script(1) writes.
+	p.waiting = append(p.waiting, ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{rest}, prompt: p.prompts.last, ran: true, exposed: true})
 }
 
 // shownAgain returns which of the open lines a shell has shown after its prompt on a finished line, or -1. If nobody has
@@ -889,6 +889,14 @@ func (p *CommandParser) waitsForPrompt() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.entered.noEditor && !p.started
+}
+
+// startInput notes that new keys come. What a shell has shown before proves nothing for them, because another one with the same prompt can
+// run by now, a program can have taken the keys, or the host was slow. A password in them must not wait.
+func (p *CommandParser) startInput() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.noEditor, p.entered.noEditor = false, false
 }
 
 // waitForAnswer waits a little for the host to finish the last command and show its prompt.
@@ -1810,7 +1818,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 		p.sensitive = ok && (p.belowQuestion(left) || p.asksForNamedSecret(left, line))
 	}
 	forgotten, typed, keys, shown := p.forgotten, p.line.String(), string(p.line.keys), p.shown().text
-	mayRunToo := p.echoedText
+	mayRunToo, wasExact := p.echoedText, p.line.exact
 	p.forgotten, p.echoedText = "", false
 	inStatement := strings.HasSuffix(p.prompts.at, "SQL> ") || p.statement && nextLine.MatchString(p.prompts.at)
 	p.statement = inStatement
@@ -1834,7 +1842,10 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	}
 	p.unconfirmed = nil
 	if canCheck && len(commands) < 2 {
-		p.unconfirmed = &enteredCommand{prompt: prompt}
+		p.unconfirmed = &enteredCommand{prompt: prompt, blank: typed == "" && keys == ""}
+		if wasExact {
+			p.unconfirmed.typed = squeeze(typed)
+		}
 		if len(commands) == 1 {
 			p.unconfirmed.logged = strings.TrimSuffix(strings.TrimSuffix(commands[0].Command, mismatchedNote), mixedNote)
 			if commands[0].Command == redactedInput {
@@ -1843,7 +1854,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 		}
 	}
 	if p.unconfirmed == nil && !canCheck && blankAt.known && len(commands) == 0 {
-		p.unconfirmed = &enteredCommand{prompt: blankAt}
+		p.unconfirmed = &enteredCommand{prompt: blankAt, blank: true}
 	}
 	if canCheck || behindPrompt {
 		p.blanks, p.lastLine = 0, typed
@@ -1910,7 +1921,7 @@ func (p *CommandParser) isBehindPrompt() bool {
 	// A program can show "> " too, below a question. A shell shows it directly below the line before, for the rest of a command.
 	below := p.entered.row == p.screen.first+p.screen.lineStart()-1
 	// The keys that the terminal had shown before can be to the left of the prompt.
-	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || p.prompts.endsWithLast(left) || below && (restOfCommand.MatchString(left) || restOfStatement(left, p.prompts.last))
+	return hasName(left) && p.prompts.provesShell(left) || p.prompts.knows(left) || hasName(p.prompts.last) && p.prompts.endsWithLast(left) || below && (restOfCommand.MatchString(left) || restOfStatement(left, p.prompts.last))
 }
 
 // shellReads reports whether a shell says that it reads a line here. Any program with a line editor sends the same marks, such as
@@ -1936,6 +1947,8 @@ func (p *CommandParser) shellHas(line, keys string) bool {
 type enteredCommand struct {
 	prompt screenPos
 	logged string
+	blank  bool   // it was only Enter
+	typed  string // what was typed, if each key added a letter. Anything after it on the row was not typed.
 }
 
 // isStillDrawn reports whether the shell has not finished with the last line that was entered. If someone presses Enter quickly, a
@@ -1976,7 +1989,18 @@ func (p *CommandParser) confirm() {
 		p.unconfirmed = was // a line of several rows is still being drawn
 		return
 	}
+	if (was.blank || was.typed != "" && was.typed != squeeze(text) && strings.HasPrefix(squeeze(text), was.typed)) && !p.wasTyped(text) {
+		// Nobody typed the rest. It can be the output of a job in the background, or a suggestion.
+		p.waiting = append(p.waiting, ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{text}, prompt: was.prompt.before, ran: true, exposed: true})
+		return
+	}
 	p.waiting = append(p.waiting, ExtractedCommand{Command: text + confirmedNote, also: []string{text}, prompt: was.prompt.before, ran: true})
+}
+
+// wasTyped reports whether someone has typed a line lately.
+func (p *CommandParser) wasTyped(line string) bool {
+	line = squeeze(line)
+	return line == squeeze(p.line.String()) || line == squeeze(p.entered.command) || slices.ContainsFunc(p.early, func(e earlyLine) bool { return line == string(e.letters) })
 }
 
 // startLine forgets the line, so that the next key starts another.
@@ -2015,7 +2039,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	started, keys, exact, unsure, typed := p.started, string(p.line.keys), p.line.exact, p.line.unsure, p.line.String()
 	shown, isShown, ahead := p.shown(), p.lineIsShown(), p.isBeforePrompt()
 	if ahead || p.isNotShownAgain() {
-		p.noEditorAt = promptKey(p.prompts.last)
+		p.noEditorAt, p.noEditor = promptKey(p.prompts.last), true
 	} else if p.atShell(p.prompt) && !restOfCommand.MatchString(p.prompt.before) && promptKey(p.prompt.before) != p.noEditorAt {
 		p.noEditorAt = "" // this is another shell
 	}
@@ -2039,7 +2063,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		p.prompts.entered(prompt.before, typed)
 	}
 	p.entered = p.whereEntered()
-	p.entered.noEditor = p.noEditorAt != "" && !p.screen.reads() && !p.screen.fullScreen && (p.entered.atShell || shown.atPrompt || ahead)
+	p.entered.noEditor = p.noEditor && p.noEditorAt != "" && !p.screen.reads() && !p.screen.fullScreen && (p.entered.atShell || shown.atPrompt || ahead)
 	if atShell && !p.screen.fullScreen {
 		p.screen.pastes = false // the shell turns this off before it runs anything, unless the connection to it has broken off
 	}

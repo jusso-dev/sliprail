@@ -29,6 +29,7 @@ type realShell struct {
 	*testing.T
 	guard  *CommandGuard
 	dir    string // where the shell starts
+	local  bool   // it uses a terminal of this computer, and not one in a container
 	pam    *pam.Service
 	db     *sql.DB
 	stdin  io.Writer
@@ -88,7 +89,7 @@ func startRealShell(t *testing.T, shell string, args ...string) *realShell {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &realShell{T: t, dir: dir, pam: svc, db: st.DB(), guard: NewCommandGuard(svc, ledger, rec, audit.Entry{ActorEmail: "u@acme.au", SessionID: "s", GrantID: "g", TargetID: "t"}, 1)}
+	r := &realShell{T: t, dir: dir, local: filepath.Base(shell) != "docker", pam: svc, db: st.DB(), guard: NewCommandGuard(svc, ledger, rec, audit.Entry{ActorEmail: "u@acme.au", SessionID: "s", GrantID: "g", TargetID: "t"}, 1)}
 
 	// Ctrl-C must work in the shell, even if the tests run in the background, where it is ignored.
 	const spawn = `import fcntl,pty,signal,struct,sys,termios

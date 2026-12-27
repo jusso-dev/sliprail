@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jusso-dev/sliprail/internal/audit"
 	"github.com/jusso-dev/sliprail/internal/pam"
@@ -116,6 +117,7 @@ func (g *CommandGuard) Input(data []byte, send func([]byte) error) (*BlockedComm
 	if err := errors.Join(g.failed, g.writeQueue(false)); err != nil {
 		return nil, err
 	}
+	g.parser.startInput()
 	var ready []byte
 	flush := func() error {
 		if len(ready) == 0 {
@@ -544,17 +546,17 @@ func (p *CommandParser) shellWaits() bool {
 		return false
 	}
 	at := p.screen.cursor().before
-	if p.prompts.knows(at) || p.prompts.endsWithLast(at) {
-		return true
+	if p.prompts.knows(at) && p.prompts.provesShell(at) || hasName(p.prompts.last) && p.prompts.endsWithLast(at) || p.isBeforePrompt() {
+		return true // not at a question that only ends like a short prompt, such as "> "
 	}
 	// A script of a single line arrives before the first prompt, which nobody has used yet.
 	prompt, ok := afterLine(at, []rune(squeeze(p.line.String())))
 	return ok && looksLikePrompt(prompt) && hasName(prompt) && p.prompts.provesShell(prompt)
 }
 
-// isAnswering reports whether an answer such as "y" was typed at a question or a prompt. Otherwise a slow program can be running that has
+// isAnswering reports whether a single key such as "y" or "c" was typed at a question or a prompt. Otherwise a slow program can be running that has
 // not asked anything yet. If it reads only one key then, Enter would be the answer to its next question.
 func (p *CommandParser) isAnswering() bool {
 	left := p.prompt.before
-	return !shortAnswer.MatchString(p.line.String()) || p.atShell(p.prompt) || looksLikePrompt(left) || visibleQuestion.MatchString(left) && !progress.MatchString(left)
+	return utf8.RuneCountInString(p.line.String()) != 1 || p.atShell(p.prompt) || looksLikePrompt(left) || keyQuestion.MatchString(left)
 }
