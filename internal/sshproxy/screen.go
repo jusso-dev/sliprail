@@ -244,6 +244,11 @@ func (s *screen) cursorLine() string {
 	return strings.TrimSpace(s.span(s.lineStart(), 0, s.lineEnd(), -1))
 }
 
+// upToCursor returns the cursor's line up to the cursor, also if it takes several rows.
+func (s *screen) upToCursor() string {
+	return s.span(s.lineStart(), 0, s.row, s.cursorCol())
+}
+
 // cursorCol returns the column that the next character goes to, which can be one past the last.
 func (s *screen) cursorCol() int {
 	if s.wrapNext {

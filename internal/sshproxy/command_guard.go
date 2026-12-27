@@ -529,14 +529,17 @@ func (r *Recorder) WriteInput(data []byte) error {
 	return r.writeEvent("i", strings.ToValidUTF8(string(data), "\uFFFD"), true)
 }
 
-// atEndOfInput reports whether the line that was typed last is still at the cursor, and whether a program fills the screen.
-func (g *CommandGuard) atEndOfInput() (lineOpen, program bool) {
+// atEndOfInput reports whether the line that was typed last is still at the cursor, whether the cursor is at something like a prompt while
+// nobody has entered that line, and whether a program fills the screen.
+func (g *CommandGuard) atEndOfInput() (lineOpen, atPrompt, program bool) {
 	p := g.parser
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// The line must still be where it began. Otherwise the last key can only look as if it was there, as in "Delete it? Y/n: y". The
 	// prompt of a shell to the left of it says enough, also if it is another one than before, as after cd.
-	return p.started && p.line.String() != "" && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
+	typed := p.started && p.line.String() != ""
+	lineOpen = typed && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits())
+	return lineOpen, typed && looksLikePrompt(p.screen.upToCursor()), p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
 }
 
 // shellWaits reports whether a shell waits at its prompt, with nothing after it. A shell without a line editor has got the line, but does
@@ -546,7 +549,7 @@ func (p *CommandParser) shellWaits() bool {
 		return false
 	}
 	at := p.screen.cursor().before
-	if p.prompts.knows(at) && p.prompts.provesShell(at) || hasName(p.prompts.last) && p.prompts.endsWithLast(at) || p.isBeforePrompt() {
+	if p.prompts.knows(at) && p.prompts.provesShell(at) || hasName(p.prompts.last) && p.prompts.endsWithLast(at) || p.standsBeforePrompt(p.screen.upToCursor()) {
 		return true // not at a question that only ends like a short prompt, such as "> "
 	}
 	// A script of a single line arrives before the first prompt, which nobody has used yet.

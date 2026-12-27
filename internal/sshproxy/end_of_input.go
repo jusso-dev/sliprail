@@ -14,8 +14,8 @@ const inputEndQuiet = time.Second
 // first if the last line has no end. It does so again after more output, because a program can have taken the first one. It returns
 // when the client or the session has gone. A line that a lost connection has cut short is never run. While a program fills the
 // screen, it types nothing, so such a session lasts until the program ends, or until the idle limit.
-func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int64, screen func() (lineOpen, program bool), lineOpen bool, typeKey func(key byte) bool) {
-	lastKey, answered := time.Now(), int64(-1)
+func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int64, screen func() (lineOpen, atPrompt, program bool), lineOpen bool, typeKey func(key byte) bool) {
+	lastKey, answered, twice := time.Now(), int64(-1), int64(-1)
 	ticker := time.NewTicker(inputEndQuiet / 5)
 	defer ticker.Stop()
 	for {
@@ -30,14 +30,17 @@ func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int6
 		if output == answered || time.Since(lastKey) < inputEndQuiet || time.Since(time.Unix(0, output)) < inputEndQuiet {
 			continue
 		}
-		stillOpen, program := screen()
+		stillOpen, atPrompt, program := screen()
 		if program {
 			continue // Ctrl-D would close the shells in tmux one after the other, or delete text in an editor
 		}
 		key := byte(0x04)
-		if lineOpen && stillOpen { // otherwise a program has taken the keys, and Enter would answer its next question
+		switch {
+		case lineOpen && stillOpen: // otherwise a program has taken the keys, and Enter would answer its next question
 			key, lineOpen = '\r', false
-		} else {
+		case lineOpen && atPrompt && twice != output:
+			twice = output // a shell without a line editor runs the line at the second Ctrl-D in a row
+		default:
 			answered = output // the line can still come back, as when a slow command or a shell that starts has not read it yet
 		}
 		if !typeKey(key) {

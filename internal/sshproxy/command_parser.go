@@ -1405,10 +1405,15 @@ func (p *CommandParser) atAnotherPrompt() bool {
 // terminal showed the keys. A shell without a line editor does not show them again, but Enter runs them. So does the prompt for the
 // rest of a command, as in "one> ".
 func (p *CommandParser) isBeforePrompt() bool {
+	return p.standsBeforePrompt(p.screen.cursor().before)
+}
+
+// standsBeforePrompt reports the same for some text on the screen.
+func (p *CommandParser) standsBeforePrompt(shown string) bool {
 	if p.screen.reads() || p.screen.fullScreen || !p.line.exact {
 		return false // a shell with a line editor shows the keys again, unless another program has taken them
 	}
-	line, shown := squeeze(p.line.String()), strings.TrimSpace(p.screen.cursor().before)
+	line, shown := squeeze(p.line.String()), strings.TrimSpace(shown)
 	stands := func(prompt string) bool {
 		left, ok := strings.CutSuffix(shown, prompt)
 		return ok && prompt != "" && line != "" && squeeze(left) == line

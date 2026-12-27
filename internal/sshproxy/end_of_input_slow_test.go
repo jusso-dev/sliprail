@@ -86,7 +86,7 @@ func TestLastLineRunsWhenTheShellIsSlow(t *testing.T) {
 				t.Parallel()
 				file := filepath.Join(t.TempDir(), "out")
 				host, port := startShellHost(t, "sh", "-c", "stty cols 120 rows 34; sleep 7; exec "+shell)
-				n := newNativeSSH(t, host, port, func(cfg *config.Config, _ *pam.TargetInput) { cfg.SSHIdleTimeout = 15 * time.Second })
+				n := newNativeSSH(t, host, port, func(cfg *config.Config, _ *pam.TargetInput) { cfg.SSHIdleTimeout = 30 * time.Second })
 				out, _ := n.pipeInto(before + "echo x >> " + file)
 				if raw, _ := os.ReadFile(file); string(raw) != "x\n" {
 					t.Errorf("it ran %d times:\n%s", strings.Count(string(raw), "x"), out)
