@@ -36,18 +36,21 @@ func TestConnectionToACluster(t *testing.T) {
 		change     func(*pam.Target)
 		ok         bool
 		wantInText string
+		others     string // what somebody else in the group gets, if that differs
 	}{
-		"right":                        {201, rules(about+","+pods, "false"), false, nil, true, "Sliprail can sign in to the cluster"},
-		"the group has no role":        {201, rules(about, "false"), false, nil, true, "the group platform-operators may do nothing in the namespace web yet"},
-		"the cluster does not say all": {201, rules(about, "true"), false, nil, true, "Sliprail can sign in to the cluster"},
-		"another token":                {401, `{"kind":"Status","message":"Unauthorized"}`, false, nil, false, "does not accept the token"},
-		"no impersonation":             {403, forbidden(`users \"admin@acme.au\"`, "users"), false, nil, false, "may not act for admin@acme.au"},
-		"another group":                {403, forbidden(`groups \"platform-operators\"`, "groups"), false, nil, false, "may not use the group platform-operators"},
-		"any group":                    {201, rules(about+","+pods, "false"), true, nil, false, "too powerful"},
-		"something else":               {404, "404 page not found", false, nil, false, "does not look like the API server"},
-		"no CA certificate":            {201, "{}", false, func(t *pam.Target) { delete(t.Metadata, pam.MetadataCACertificate) }, false, "Add the cluster's CA certificate"},
-		"another name":                 {201, "{}", false, func(t *pam.Target) { t.Hostname = "localhost" }, false, "is not for localhost"},
-		"no credential":                {201, "{}", false, func(t *pam.Target) { t.CredentialID = "" }, false, "has no token"},
+		"right":                             {201, rules(about+","+pods, "false"), false, nil, true, "Sliprail can sign in to the cluster", ""},
+		"the group has no role":             {201, rules(about, "false"), false, nil, true, "the group platform-operators may do nothing in the namespace web yet", ""},
+		"the cluster does not say all":      {201, rules(about, "true"), false, nil, true, "Sliprail can sign in to the cluster", ""},
+		"another token":                     {401, `{"kind":"Status","message":"Unauthorized"}`, false, nil, false, "does not accept the token", ""},
+		"no impersonation":                  {403, forbidden(`users \"admin@acme.au\"`, "users"), false, nil, false, "may not act for admin@acme.au", ""},
+		"another group":                     {403, forbidden(`groups \"platform-operators\"`, "groups"), false, nil, false, "may not use the group platform-operators", ""},
+		"any group":                         {201, rules(about+","+pods, "false"), true, nil, false, "too powerful", ""},
+		"something else":                    {404, "404 page not found", false, nil, false, "does not look like the API server", ""},
+		"no CA certificate":                 {201, "{}", false, func(t *pam.Target) { delete(t.Metadata, pam.MetadataCACertificate) }, false, "Add the cluster's CA certificate", ""},
+		"another name":                      {201, "{}", false, func(t *pam.Target) { t.Hostname = "localhost" }, false, "is not for localhost", ""},
+		"no credential":                     {201, "{}", false, func(t *pam.Target) { t.CredentialID = "" }, false, "has no token", ""},
+		"only the one who tests has rights": {201, rules(about+","+pods, "false"), false, nil, true, "the group platform-operators may do nothing in the namespace web yet", rules(about, "false")},
+		"the token is for certain people":   {201, rules(about+","+pods, "false"), false, nil, true, "Sliprail can sign in to the cluster", forbidden(`users \"sliprail-connection-test\"`, "users")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, nil, nil)
@@ -59,8 +62,14 @@ func TestConnectionToACluster(t *testing.T) {
 				body, _ := io.ReadAll(r.Body)
 				switch r.URL.Path {
 				case "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews":
-					if r.Header.Get("Impersonate-User") != "admin@acme.au" || r.Header.Get("Impersonate-Group") != "platform-operators" || !strings.Contains(string(body), `"namespace":"web"`) {
-						t.Errorf("asked as %q in %q: %s", r.Header.Get("Impersonate-User"), r.Header.Get("Impersonate-Group"), body)
+					user := r.Header.Get("Impersonate-User")
+					if user != "admin@acme.au" && user != "sliprail-connection-test" || r.Header.Get("Impersonate-Group") != "platform-operators" || !strings.Contains(string(body), `"namespace":"web"`) {
+						t.Errorf("asked as %q in %q: %s", user, r.Header.Get("Impersonate-Group"), body)
+					}
+					if user != "admin@acme.au" && c.others != "" {
+						w.WriteHeader(map[bool]int{true: 201, false: 403}[strings.Contains(c.others, "SelfSubjectRulesReview")])
+						_, _ = io.WriteString(w, c.others)
+						return
 					}
 					w.WriteHeader(c.status)
 					_, _ = io.WriteString(w, c.body)

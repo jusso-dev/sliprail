@@ -53,14 +53,7 @@ func (s *Service) TestConnection(ctx context.Context, user *auth.User, target pa
 	namespace := cmp.Or(strings.TrimSpace(target.Metadata["namespace"]), "default")
 
 	// What may the operators' group do? The answer also shows that the token is accepted, and that it may act for a person.
-	var rules struct {
-		Status struct {
-			Incomplete    bool `json:"incomplete"`
-			ResourceRules []struct {
-				APIGroups []string `json:"apiGroups"`
-			} `json:"resourceRules"`
-		} `json:"status"`
-	}
+	var rules reviewedRules
 	status, message, err := c.review(ctx, "selfsubjectrulesreviews", "SelfSubjectRulesReview", map[string]any{"namespace": namespace}, http.Header{
 		"Impersonate-User": {user.Email}, "Impersonate-Group": {group}}, &rules)
 	switch {
@@ -72,7 +65,7 @@ func (s *Service) TestConnection(ctx context.Context, user *auth.User, target pa
 		return fmt.Sprintf("The token may not use the group %s. Add it to resourceNames in the cluster role of Sliprail", group), errors.New(message)
 	case status == http.StatusForbidden:
 		return fmt.Sprintf("The cluster accepts the token, but the token may not act for %s. Check the cluster role of Sliprail and its binding. If the role lists people, add this one", user.Email), errors.New(message)
-	case status != http.StatusCreated && status != http.StatusOK:
+	case status != http.StatusCreated && status != http.StatusOK, rules.Kind != "SelfSubjectRulesReview":
 		return "This does not look like the API server of a Kubernetes cluster", fmt.Errorf("HTTP %d %s", status, message)
 	}
 
@@ -92,16 +85,39 @@ func (s *Service) TestConnection(ctx context.Context, user *auth.User, target pa
 			errors.New("the token may impersonate the group system:masters, which bypasses the permissions of the cluster")
 	}
 
+	// The person who tests is often an administrator of the cluster too. So what counts is what somebody unknown may do in the group. If
+	// the token may only act for certain people, there is no way to ask that.
+	var others reviewedRules
+	if status, _, err := c.review(ctx, "selfsubjectrulesreviews", "SelfSubjectRulesReview", map[string]any{"namespace": namespace}, http.Header{
+		"Impersonate-User": {"sliprail-connection-test"}, "Impersonate-Group": {group}}, &others); err == nil && status == http.StatusCreated && others.Kind == rules.Kind {
+		rules = others
+	}
 	summary = "Sliprail can sign in to the cluster"
-	useful := slices.ContainsFunc(rules.Status.ResourceRules, func(r struct {
-		APIGroups []string `json:"apiGroups"`
-	}) bool { // everyone may ask about themselves
-		return slices.ContainsFunc(r.APIGroups, func(g string) bool { return g != "authorization.k8s.io" && g != "authentication.k8s.io" })
-	})
-	if !useful && !rules.Status.Incomplete {
+	if !rules.useful() && !rules.Status.Incomplete {
 		summary += fmt.Sprintf(", but the group %s may do nothing in the namespace %s yet. Bind a role to it", group, namespace)
 	}
 	return summary, nil
+}
+
+// reviewedRules is what a cluster says about the permissions of someone.
+type reviewedRules struct {
+	Kind   string `json:"kind"`
+	Status struct {
+		Incomplete    bool `json:"incomplete"`
+		ResourceRules []struct {
+			APIGroups []string `json:"apiGroups"`
+		} `json:"resourceRules"`
+	} `json:"status"`
+}
+
+// useful reports whether these are more than what everyone may do, which is to ask about themselves.
+func (r reviewedRules) useful() bool {
+	for _, rule := range r.Status.ResourceRules {
+		if slices.ContainsFunc(rule.APIGroups, func(g string) bool { return g != "authorization.k8s.io" && g != "authentication.k8s.io" }) {
+			return true
+		}
+	}
+	return false
 }
 
 func impersonatedGroup(target pam.Target) string {
@@ -148,7 +164,8 @@ func (c *checkClient) review(ctx context.Context, resource, kind string, spec ma
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(raw, &problem)
-	return res.StatusCode, problem.Message, nil
+	message = strings.ReplaceAll(problem.Message, c.token, "[the token]") // it goes into the audit log
+	return res.StatusCode, strings.ToValidUTF8(message[:min(len(message), 1000)], ""), nil
 }
 
 // describeTLS says why there is no secure connection.
