@@ -209,7 +209,7 @@ func TestRowsSimple(t *testing.T) {
 			r := shellWithFiles(t, "bash", nil)
 			rowsPlay(r, "echo hi\r", "PROMPT")
 			if c.dash {
-				rowsPlay(r, "PS1='ready$ ' dash -i\r", "WAIT 500ms", "echo in\r", "PROMPT")
+				rowsPlay(r, "PS1='ready$ ' dash -i\r", "PROMPT", "echo in\r", "PROMPT")
 			}
 			if c.tmux {
 				r.play(inTmux)

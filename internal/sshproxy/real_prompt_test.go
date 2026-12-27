@@ -46,7 +46,9 @@ func (r *realShell) tmuxPane(kind string) string {
 		if err != nil {
 			r.Skip("needs docker")
 		}
-		return "exec " + docker + " -H unix://" + colimaSocket() + " run --rm -it --pull never --network none -e LC_ALL=C.UTF-8 -w /root " + linuxBash +
+		name := fmt.Sprintf("slp-pane-%d", rand.Int()) // it goes on without the terminal
+		r.Cleanup(func() { _ = exec.Command(docker, "-H", "unix://"+colimaSocket(), "rm", "-f", name).Run() })
+		return "exec " + docker + " -H unix://" + colimaSocket() + " run --rm -it --name " + name + " --pull never --network none -e LC_ALL=C.UTF-8 -w /root " + linuxBash +
 			" sh -c \"printf 'SAL''ARY\\n' > payroll.csv; PS1='ready\\$ ' exec bash --noprofile --norc -i\""
 	}
 	return "PS1='ready$ ' exec bash --noprofile --norc -i"

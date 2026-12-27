@@ -65,7 +65,7 @@ func TestCommandsAtOtherQuestions(t *testing.T) {
 		"f words that only look like secrets": {shell: "bash", files: map[string]string{"ask": "read -p 'Secretary: ' x; read -p 'Tokeniser > ' y; echo got $x $y"}, want: []string{"Alice Smith", "wordpiece"},
 			steps: with("bash ask\r", "SEE Secretary:", "Alice Smith\r", "SEE Tokeniser", "wordpiece\r", "SEE got", "PROMPT", "echo end\r", "PROMPT")},
 		"g a shell whose prompt has such a name": {shell: "bash", want: []string{"touch after4", "touch after5"}, full: true,
-			steps: with("PS1='sam@token-server ~> '\r", "WAIT 400ms", "touch after4\r", "WAIT 400ms", "touch after5\r", "WAIT 400ms", "echo end\r", "WAIT 400ms")},
+			steps: with("PS1='sam@token-server ~> '\r", "AFTER server ~> ", "touch after4\r", "WAIT 200ms", "AFTER server ~> ", "touch after5\r", "WAIT 200ms", "AFTER server ~> ", "echo end\r", "WAIT 200ms", "AFTER server ~> ")},
 		"h a client whose prompt changes with the database": {shell: "bash", files: map[string]string{"db": "p=test; while read -e -p \"$p> \" q; do case $q in quit) break;; use*) p=${q#use };; esac; echo ok; done"},
 			want: []string{"show tables", "use orders", "select 2", "select 3"}, full: true,
 			steps: with("bash db\r", "SEE test>", "WAIT 300ms", "show tables\r", "SEE ok", "WAIT 300ms", "use orders\r", "SEE orders>", "WAIT 300ms", "select 2\r", "WAIT 400ms", "select 3\r", "WAIT 400ms", "quit\r", "PROMPT", "echo end\r", "PROMPT")},
