@@ -95,7 +95,7 @@ Then run `sliprail doctor`.
 3. Check the server log.
 4. If `sliprail doctor` says that earlier recordings are not encrypted, run `sliprail encrypt-recordings`. The server can keep running.
 
-The database is updated when the new version starts, so an earlier version cannot use it any more. To go back, [restore the backup](#restore) with the earlier version. What happened since then is lost, also from the audit log. Stopping the server ends open sessions and seals their recordings, so tell people first.
+The database is updated when the new version starts, so an earlier version cannot use it any more. To go back, [restore the backup](#restore) with the earlier version. What happened since then is lost, also from the audit log. Stopping the server ends open sessions and seals their recordings, so tell people first. Until it is back, the console says that Sliprail does not answer. It then goes on by itself, and nobody has to sign in again.
 
 ## Review who has access
 

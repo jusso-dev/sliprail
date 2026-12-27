@@ -45,6 +45,7 @@ export function VaultView({ user, credentials, credentialMaxAgeDays, onRefresh }
   const [copiedPubKey, setCopiedPubKey] = useState(false);
   const [sshCA, setSSHCA] = useState<SSHCAPublicInfo | null>(null);
   const [issuedCerts, setIssuedCerts] = useState<IssuedSSHCertRecord[]>([]);
+  const [certsFailed, setCertsFailed] = useState(false);
   const [caBusy, setCABusy] = useState(false);
   const [copiedCA, setCopiedCA] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
@@ -86,7 +87,9 @@ export function VaultView({ user, credentials, credentialMaxAgeDays, onRefresh }
       .then((res) => {
         if (!cancelled) setIssuedCerts(res.certificates);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setCertsFailed(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -459,7 +462,9 @@ export function VaultView({ user, credentials, credentialMaxAgeDays, onRefresh }
                   </a>
                 </div>
                 {issuedCerts.length === 0 ? (
-                  <p className="text-sm text-slate-600">Certificates appear here once a Linux target uses them. Edit the target to turn that on.</p>
+                  <p className="text-sm text-slate-600">
+                    {certsFailed ? 'The certificates could not be loaded.' : 'Certificates appear here once a Linux target uses them. Edit the target to turn that on.'}
+                  </p>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                     <table className="stack-table w-full text-sm">

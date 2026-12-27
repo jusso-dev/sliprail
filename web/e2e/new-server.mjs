@@ -16,7 +16,7 @@ const shots = process.env.SCREENSHOT_DIR ?? tmpdir();
 const password = randomBytes(12).toString('hex');
 const targetPassword = randomBytes(12).toString('hex');
 
-let url, dir, server, host, hostPort, browser, admin, olga, adam;
+let url, dir, env, server, host, hostPort, browser, admin, olga, adam;
 const pageErrors = [];
 
 before(async () => {
@@ -28,7 +28,7 @@ before(async () => {
     env: { PATH: process.env.PATH, SLIPRAIL_DEMO_SSH_PASSWORD: targetPassword },
     stdio: 'ignore',
   });
-  const env = {
+  env = {
     SLIPRAIL_AUTH_MODE: 'local',
     SLIPRAIL_DEMO_MODE: 'false',
     SLIPRAIL_SSH_STRICT_HOST_KEY: 'true',
@@ -166,6 +166,26 @@ test('an import says which approvals it ends before anything changes', async () 
   await shot(admin, 'import');
   const after = await (await admin.context().request.get(`${url}/api/v1/targets/export`)).json();
   assert.equal(after.targets[0].hostname, '127.0.0.1');
+});
+
+test('a restart of the server is explained, and loses nothing that someone has typed', async () => {
+  await show(admin, 'users');
+  await admin.getByRole('button', { name: 'Add user' }).click();
+  await admin.getByRole('dialog').getByLabel('Name').fill('Robin Example');
+  const other = await signIn('admin@example.com.au');
+  await new Promise((resolve) => server.once('exit', resolve).kill());
+
+  await other.getByRole('button', { name: 'Audit log' }).click();
+  await other.getByText('The events could not be loaded.').waitFor();
+  assert.equal(await other.getByText('Sliprail does not answer.').count(), 1);
+  await shot(other, 'server-away');
+  await admin.getByText('Sliprail does not answer.').first().waitFor();
+
+  server = await startServer(binary, ['serve'], dir, url, env);
+  await other.getByText('Sliprail does not answer.').waitFor({ state: 'hidden' });
+  await other.getByText('auth.login').first().waitFor(); // it was opened while the server was away, so it loads by itself
+  await admin.getByText('Sliprail does not answer.').first().waitFor({ state: 'hidden' });
+  assert.equal(await admin.getByRole('dialog').getByLabel('Name').inputValue(), 'Robin Example');
 });
 
 test('no page raised an error', () => assert.deepEqual(pageErrors, []));

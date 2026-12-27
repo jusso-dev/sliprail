@@ -369,7 +369,7 @@ export function UsersView({ currentUser, localAccounts, provider }: UsersViewPro
             ) : filteredUsers.length === 0 ? (
               <tr>
                 <td colSpan={isAdmin ? 6 : 5} className="px-5 py-8 text-center text-slate-500">
-                  Nobody matches.
+                  {users.length === 0 ? 'The users could not be loaded.' : 'Nobody matches.'}
                 </td>
               </tr>
             ) : (

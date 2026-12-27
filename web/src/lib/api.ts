@@ -72,8 +72,27 @@ function parseRetryAfterSeconds(raw: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+/** What people read when nothing answers. Browsers say "Failed to fetch" or "Load failed", and a proxy only 502. */
+export const UNREACHABLE = 'Sliprail does not answer. Check your network, or try again in a minute.';
+
+const listeners = new Set<() => void>();
+
+/** Calls back whenever Sliprail does not answer, so that the console says it once, at the top. */
+export function onUnreachable(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+async function reach(path: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(path, init).catch(() => null);
+  const isProxy = res !== null && [502, 503, 504].includes(res.status) && !res.headers.get('Content-Type')?.includes('json');
+  if (res && !isProxy) return res;
+  listeners.forEach((listener) => listener());
+  throw new APIError(res?.status ?? 0, UNREACHABLE);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await reach(path, {
     credentials: 'same-origin',
     ...init,
     headers: {
@@ -494,7 +513,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getRecordingText: async (id: string) => {
-    const res = await fetch(`/api/v1/sessions/${encodeURIComponent(id)}/recording`, {
+    const res = await reach(`/api/v1/sessions/${encodeURIComponent(id)}/recording`, {
       credentials: 'same-origin',
     });
     if (!res.ok) {
@@ -522,7 +541,7 @@ export const api = {
     request<{ events: AuditEvent[]; more: boolean }>(`/api/v1/audit${toQuery(params)}`),
   verifyAudit: () => request<{ verification: AuditVerification }>('/api/v1/audit/verify'),
   getAuditHealth: async (): Promise<AuditHealthStatus> => {
-    const res = await fetch('/healthz/audit', { credentials: 'same-origin' });
+    const res = await reach('/healthz/audit', { credentials: 'same-origin' });
     try {
       return (await res.json()) as AuditHealthStatus;
     } catch {

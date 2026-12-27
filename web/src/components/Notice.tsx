@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Search } from 'lucide-react';
+import { UNREACHABLE } from '../lib/api';
 
 interface NoticeProps {
   /** good: something worked. warn: look at this soon. bad: it failed, or something is wrong. */
@@ -16,6 +17,7 @@ const looks = {
 
 /** One message at the top of a page. */
 export function Notice({ tone, onDismiss, children }: NoticeProps) {
+  if (children === UNREACHABLE) return null; // the console says so above the page already
   return (
     <div role={tone === 'bad' ? 'alert' : 'status'} className={`flex items-start justify-between gap-6 rounded-xl border px-5 py-3 text-sm ${looks[tone]}`}>
       <div className="flex min-w-0 items-baseline gap-2.5">

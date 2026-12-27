@@ -320,7 +320,7 @@ func runServe(args []string) int {
 
 	go func() {
 		<-ctx.Done()
-		killed := registry.KillAll("system:shutdown", "Sliprail gateway shutting down gracefully")
+		killed := registry.KillAll("system:shutdown", "The Sliprail server was stopped, for example for an upgrade. Connect again in a few minutes.")
 		if killed > 0 {
 			log.Printf("graceful shutdown: terminating %d active privileged session(s)", killed)
 		}

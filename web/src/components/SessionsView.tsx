@@ -1,5 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Download, Eye, Play, Search, ShieldCheck } from 'lucide-react';
+import { Notice } from './Notice';
 import { useUrlState } from '../lib/address';
 import { api } from '../lib/api';
 import { formatRemaining } from '../lib/asciicast';
@@ -164,9 +165,7 @@ function SessionList({ user, refreshed, onRefresh, onOpenPlayback, onWatchLive }
       )}
 
       {(error || list.error) && (
-        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800">
-          {error || list.error}
-        </p>
+        <Notice tone="bad">{error || list.error}</Notice>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -275,10 +274,10 @@ function SessionList({ user, refreshed, onRefresh, onOpenPlayback, onWatchLive }
                 </tr>
               );
             })}
-            {list.rows?.length === 0 && (
+            {(list.failed || list.rows?.length === 0) && (
               <tr>
                 <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-600">
-                  {filtering ? 'No sessions match.' : 'Sessions appear here when somebody connects to a target.'}
+                  {list.failed ? 'The sessions could not be loaded.' : filtering ? 'No sessions match.' : 'Sessions appear here when somebody connects to a target.'}
                 </td>
               </tr>
             )}

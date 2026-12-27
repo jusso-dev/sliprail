@@ -118,7 +118,7 @@ export function AccessReviewPanel({ currentUser, refreshKey, onRevalidated }: Ac
         <Notice tone="bad">{error}</Notice>
       )}
       {!report ? (
-        !error && <p className="text-sm text-slate-600">Loading...</p>
+        <p className="text-sm text-slate-600">{error ? 'The access review could not be loaded.' : 'Loading...'}</p>
       ) : rows.length === 0 ? (
         <p className="text-sm text-slate-600">No accounts need a review now.</p>
       ) : (

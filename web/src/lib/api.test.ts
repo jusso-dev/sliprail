@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { APIError, api } from './api';
+import { APIError, UNREACHABLE, api, onUnreachable } from './api';
 
 describe('api client helpers', () => {
   afterEach(() => {
@@ -54,8 +54,23 @@ describe('api client helpers', () => {
     } catch (err) {
       expect(err).toBeInstanceOf(APIError);
       expect((err as APIError).status).toBe(502);
-      expect((err as APIError).message).toBe('HTTP 502');
+      expect((err as APIError).message).toBe(UNREACHABLE);
     }
+  });
+
+  it('says the same in every browser when nothing answers, and lets the console know', async () => {
+    const told = vi.fn();
+    const stop = onUnreachable(told);
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Load failed'));
+    await expect(api.verifyAudit()).rejects.toMatchObject({ status: 0, message: UNREACHABLE });
+    stop();
+    await expect(api.getRecordingText('ses-1')).rejects.toMatchObject({ status: 0, message: UNREACHABLE });
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the reason that Sliprail itself gives with a 503', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ error: 'new sessions are paused' }), { status: 503, headers: { 'Content-Type': 'application/json' } }));
+    await expect(api.verifyAudit()).rejects.toMatchObject({ status: 503, message: 'New sessions are paused.' });
   });
 
   it('parses SHA-256 verification headers from recording download', async () => {
@@ -176,7 +191,7 @@ describe('api client helpers', () => {
 
     await expect(api.getAuditHealth()).rejects.toMatchObject({
       status: 502,
-      message: 'Audit health endpoint returned HTTP 502',
+      message: UNREACHABLE,
     });
   });
 });

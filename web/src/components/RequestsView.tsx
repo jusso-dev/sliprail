@@ -705,10 +705,10 @@ export function RequestsView({
                 </tr>
               );
             })}
-            {list.rows?.length === 0 && (
+            {(list.failed || list.rows?.length === 0) && (
               <tr>
                 <td colSpan={canApprove ? 6 : 5} className="px-5 py-8 text-center text-slate-500 text-sm">
-                  {filters === JSON.stringify(['all', '']) ? 'Requests appear here. To make one, open Targets.' : 'No requests match.'}
+                  {list.failed ? 'The requests could not be loaded.' : filters === JSON.stringify(['all', '']) ? 'Requests appear here. To make one, open Targets.' : 'No requests match.'}
                 </td>
               </tr>
             )}

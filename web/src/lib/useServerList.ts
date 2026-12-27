@@ -13,6 +13,8 @@ interface ServerList<T> {
   /** There are more, but only a narrower search can reach them. */
   tooMany: boolean;
   error: string;
+  /** Nothing has been loaded, and the last try failed. The list may not be empty. */
+  failed: boolean;
   showMore: () => void;
 }
 
@@ -21,7 +23,7 @@ interface ServerList<T> {
  * filters or `refresh` change. The rows stay until the new ones are here, and keep their number on a refresh.
  */
 export function useServerList<T>(load: (limit: number) => Promise<{ rows: T[]; more: boolean }>, filters: string, refresh: unknown): ServerList<T> {
-  const [state, setState] = useState<{ rows: T[] | null; more: boolean; error: string }>({ rows: null, more: false, error: '' });
+  const [state, setState] = useState<{ rows: T[] | null; more: boolean; error: string; failed: boolean }>({ rows: null, more: false, error: '', failed: false });
   const [wanted, setWanted] = useState({ filters, limit: PAGE });
   const limit = wanted.filters === filters ? wanted.limit : PAGE;
   const latest = useRef(createLatestRequestTracker());
@@ -40,9 +42,9 @@ export function useServerList<T>(load: (limit: number) => Promise<{ rows: T[]; m
       asked.current = filters;
       try {
         const answer = await loadRef.current(limit);
-        if (latest.current.isLatest(token)) setState({ ...answer, error: '' });
+        if (latest.current.isLatest(token)) setState({ ...answer, error: '', failed: false });
       } catch (err) {
-        if (latest.current.isLatest(token)) setState((s) => ({ ...s, rows: s.rows ?? [], error: err instanceof Error ? err.message : 'The list could not be loaded. Try again.' }));
+        if (latest.current.isLatest(token)) setState((s) => ({ ...s, failed: true, error: err instanceof Error ? err.message : 'The list could not be loaded. Try again.' }));
       }
     };
     if (asked.current === null || asked.current === filters) {
@@ -54,5 +56,5 @@ export function useServerList<T>(load: (limit: number) => Promise<{ rows: T[]; m
   }, [filters, limit, refresh]);
 
   const showMore = useCallback(() => setWanted({ filters, limit: Math.min(MOST, limit + PAGE * (limit >= 300 ? 3 : 1)) }), [filters, limit]);
-  return { rows: state.rows, more: state.more && limit < MOST, tooMany: state.more && limit >= MOST, error: state.error, showMore };
+  return { rows: state.rows, more: state.more && limit < MOST, tooMany: state.more && limit >= MOST, error: state.error, failed: state.failed && state.rows === null, showMore };
 }

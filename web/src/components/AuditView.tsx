@@ -327,8 +327,8 @@ export function AuditView({ user }: { user: User }) {
         }}
         className="flex flex-wrap items-center gap-2"
       >
-        <SearchField label="Search events" value={searchFilter} onChange={setSearchFilter} placeholder="Target, ticket, reason, or address" />
-        <input aria-label="Action" value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} placeholder="Action, as session." className="field w-36" />
+        <SearchField label="Search events" value={searchFilter} onChange={setSearchFilter} placeholder="Search events" />
+        <input aria-label="Action" value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} placeholder="Action" className="field w-36" />
         <input aria-label="Person" value={actorFilter} onChange={(e) => setActorFilter(e.target.value)} placeholder="Person (email)" className="field w-36" />
         <select
           aria-label="Time"
@@ -426,7 +426,7 @@ export function AuditView({ user }: { user: User }) {
             ) : events.length === 0 ? (
               <tr>
                 <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                  No events match.
+                  {auditError ? 'The events could not be loaded.' : 'No events match.'}
                 </td>
               </tr>
             ) : (

@@ -11,7 +11,7 @@ import {
   Server,
   Users,
 } from 'lucide-react';
-import { APIError, api, type RefreshOptions } from './lib/api';
+import { APIError, UNREACHABLE, api, onUnreachable, type RefreshOptions } from './lib/api';
 import { createLatestRequestTracker } from './lib/asyncGuard';
 import { readParam, withParam } from './lib/address';
 import { describeSignInProblem } from './lib/auth';
@@ -144,6 +144,26 @@ export function App() {
     return () => tracker.invalidate();
   }, []);
 
+  // A page that someone opened while Sliprail did not answer is empty. It opens again once Sliprail is back. One that was open before stays,
+  // because there can be a form in it.
+  const away = useRef(false);
+  const openedWhileAway = useRef(false);
+  const openedAt = useRef(0);
+  const [returns, setReturns] = useState(0);
+  useEffect(
+    () =>
+      onUnreachable(() => {
+        if (Date.now() - openedAt.current < 5000) openedWhileAway.current = true; // nobody has filled in much by then
+        away.current = true;
+        setAppError(`${UNREACHABLE} What you see may be out of date.`);
+      }),
+    [],
+  );
+  useEffect(() => {
+    openedAt.current = Date.now();
+    openedWhileAway.current = away.current;
+  }, [tab]);
+
   const loadWorkspace = useCallback(async (u: User, opts?: RefreshOptions) => {
     const reqToken = workspaceReqRef.current.next();
     setSyncing(true);
@@ -162,6 +182,9 @@ export function App() {
       setRequests(reqRes.requests);
       setSessions(sesRes.sessions);
       setRefreshed((n) => n + 1);
+      if (away.current && openedWhileAway.current) setReturns((n) => n + 1);
+      away.current = false;
+      openedWhileAway.current = false;
       setAppError('');
 
       if (u.role === 'admin' || u.role === 'approver' || u.role === 'auditor') {
@@ -188,6 +211,7 @@ export function App() {
         setWatchSessionId(null);
         return;
       }
+      if (err instanceof APIError && err.message === UNREACHABLE) return; // that is on the page already
       setAppError(err instanceof Error ? err.message : 'This page could not be refreshed. Try again.');
     } finally {
       if (workspaceReqRef.current.isLatest(reqToken)) {
@@ -797,6 +821,7 @@ export function App() {
 
             {effectiveTab === 'vault' && canViewVault && (
               <VaultView
+                key={returns}
                 user={user}
                 credentials={credentials}
                 credentialMaxAgeDays={authCfg.credential_max_age_days ?? 90}
@@ -804,11 +829,11 @@ export function App() {
               />
             )}
 
-            {effectiveTab === 'users' && canViewCompliance && <UsersView currentUser={user} localAccounts={authCfg?.local_enabled ?? true} provider={authCfg?.oidc_provider} />}
+            {effectiveTab === 'users' && canViewCompliance && <UsersView key={returns} currentUser={user} localAccounts={authCfg?.local_enabled ?? true} provider={authCfg?.oidc_provider} />}
 
-            {effectiveTab === 'audit' && canViewAudit && <AuditView user={user} />}
+            {effectiveTab === 'audit' && canViewAudit && <AuditView key={returns} user={user} />}
 
-            {effectiveTab === 'compliance' && canViewCompliance && <ComplianceView />}
+            {effectiveTab === 'compliance' && canViewCompliance && <ComplianceView key={returns} />}
           </Fragment>
         )}
       </main>
