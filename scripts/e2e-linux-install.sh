@@ -4,40 +4,9 @@
 # This changes the machine that it runs on, so use one that you can throw away.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "${CI:-}" != true && "${1:-}" != --throwaway-machine ]]; then
-  echo "This installs a service, nginx, and a certificate. Run it only on a machine that you can throw away, with --throwaway-machine." >&2
-  exit 2
-fi
+source scripts/lib/guide.sh
 
-NAME=pam.example.com.au
-URL=https://$NAME
-say() { printf '\n==> %s\n' "$*"; }
 trap 'code=$?; if [[ $code -ne 0 ]]; then say "Failed. The log of the server:"; sudo journalctl -u sliprail --no-pager -n 60 || true; fi' EXIT
-
-# block <file> <heading> <number>: prints a block of commands of a guide, counted from a heading or another line.
-block() {
-  awk -v from="$2" -v wanted="$3" '
-    index($0, from) == 1 { found = 1 }
-    found && $0 == "```" && inside { exit }
-    inside { print }
-    found && $0 == "```sh" && ++n == wanted { inside = 1 }' "$1"
-}
-# guide <file> <heading> <number>: runs such a block.
-guide() {
-  local commands
-  commands=$(block "$@")
-  [[ -n "$commands" ]] || { echo "there is no block $3 after \"$2\" in $1" >&2; exit 1; }
-  sed 's/^/    $ /' <<<"$commands"
-  bash -euo pipefail -c "$commands"
-}
-ready() {
-  for _ in $(seq 60); do
-    if curl -fsS "$URL/readyz" 2>/dev/null; then echo; return; fi
-    sleep 0.5
-  done
-  echo "the server does not answer at $URL" >&2
-  return 1
-}
 
 say "Install the program and the service"
 guide docs/deployment.md "### With systemd" 1
@@ -140,4 +109,9 @@ say "Stop it"
 time sudo systemctl stop sliprail
 [[ "$(systemctl show -p Result --value sliprail)" == success ]]
 if sudo journalctl -u sliprail --no-pager | grep -iE 'panic|permission denied|read-only file system'; then exit 1; fi
+if [[ -n "$STATE" ]]; then
+  sudo systemctl start sliprail
+  ready
+  (umask 077; printf 'TLS=%q\nADMIN_PASSWORD=%q\n' "$TLS" "$SLIPRAIL_RECOVERY_PASSWORD" >"$STATE")
+fi
 say "All of it works."

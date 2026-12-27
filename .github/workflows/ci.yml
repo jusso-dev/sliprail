@@ -89,9 +89,12 @@ jobs:
           cp .env.example .env
           ./scripts/e2e-compose-smoke.sh
 
-  # The commands of the deployment and operations guides, on a real Linux server with systemd and nginx.
+  # The commands of the deployment, operations, and remote desktop guides, on a real Linux server with systemd, nginx, and guacd.
   linux-install:
     runs-on: ubuntu-latest
+    env:
+      SLIPRAIL_E2E_STATE: /tmp/sliprail-e2e-state
+      SCREENSHOT_DIR: /tmp/sliprail-screenshots
     steps:
       - uses: actions/checkout@v4
 
@@ -115,3 +118,14 @@ jobs:
 
       - name: Install it, use it, back it up, and restore it
         run: ./scripts/e2e-linux-install.sh
+
+      - name: Open a real desktop with guacd
+        run: ./scripts/e2e-remote-desktop.sh
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-desktop
+          path: /tmp/sliprail-screenshots
+          if-no-files-found: ignore

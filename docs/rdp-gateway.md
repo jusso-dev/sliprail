@@ -18,45 +18,63 @@ Sliprail does not draw the desktop itself. That is the job of **guacd**, the con
 
 ## Set it up
 
-You need guacd 1.5 or later with RDP support, which most Linux distributions and the `guacamole/guacd` container image provide.
+You need guacd 1.5 or later with RDP support. These steps use its container image, `guacamole/guacd`, and fit an install with systemd from the [deployment guide](deployment.md). Some Linux distributions have a package too, but it can be too old, and Ubuntu 26.04 has none.
 
-### 1. Run guacd where only Sliprail can reach it
+### 1. Share the recordings folder
 
-guacd has no sign-in of its own, and Sliprail sends it the password for each desktop without encryption. Run it on the same host, listening on `127.0.0.1:4822`, or on a private network that nothing else uses.
-
-Do not run guacd as the `sliprail` user. It handles data from the desktops, and that user can read the vault key.
-
-### 2. Share the recordings folder
-
-guacd writes the recording, so it needs the same folder as Sliprail, at the same path. If it cannot write there, or if Sliprail cannot read the result, people see "This session could not be recorded, so it was not started."
-
-These commands suit an install from the [deployment guide](deployment.md). Replace `guacd` in the second line with the user that guacd runs as, which `systemctl show -p User guacd` prints.
+guacd writes the recording, so it needs the recordings folder of Sliprail, at the same path. Give guacd a user of its own. It handles data from the desktops, and the `sliprail` user can read the vault key.
 
 ```sh
 sudo groupadd --system sliprail-recordings
-sudo usermod -aG sliprail-recordings guacd
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin --gid sliprail-recordings guacd
 sudo usermod -aG sliprail-recordings sliprail
 
-# guacd may pass through the data folder, but cannot list it.
-sudo chgrp sliprail-recordings /var/lib/sliprail /var/lib/sliprail/recordings
-sudo chmod 0710 /var/lib/sliprail
-
-# guacd may add recordings, but cannot read or delete Sliprail's own.
+# guacd may add recordings, but cannot read or delete the ones that Sliprail has encrypted.
+sudo chgrp sliprail-recordings /var/lib/sliprail/recordings
 sudo chmod 3770 /var/lib/sliprail/recordings
-sudo systemctl restart guacd sliprail
 ```
 
+### 2. Run guacd where only Sliprail can reach it
+
+guacd has no sign-in of its own, and Sliprail sends it the password for each desktop without encryption. So let it listen only on `127.0.0.1`, or on a private network that nothing else uses.
+
+```sh
+sudo docker run -d --name guacd --restart unless-stopped \
+  --user "$(id -u guacd):$(id -g guacd)" -e HOME=/tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:4822:4822 \
+  -v /var/lib/sliprail/recordings:/var/lib/sliprail/recordings \
+  -v /etc/ssl/certs:/etc/ssl/certs:ro \
+  guacamole/guacd:1.6.0
+```
+
+If guacd runs as a service of your distribution instead, leave out `useradd` in step 1, add its user to the group with `usermod -aG`, and let it pass through the data folder with `sudo chgrp sliprail-recordings /var/lib/sliprail && sudo chmod 0710 /var/lib/sliprail`.
+
 ### 3. Tell Sliprail where guacd is
+
+Add this to `/etc/sliprail/sliprail.env`:
 
 ```env
 SLIPRAIL_GUACD_ADDR=127.0.0.1:4822
 ```
 
-Restart Sliprail.
+Then restart Sliprail, which also gives it the new group:
+
+```sh
+sudo systemctl restart sliprail
+```
 
 ### 4. Give the Windows host a certificate that guacd trusts
 
-Sliprail tells guacd to check the host's certificate and to use Network Level Authentication. Windows creates its own remote desktop certificate by default, and guacd refuses it. Issue one from your certificate authority instead, and add that authority to the trusted certificates on the guacd host.
+Sliprail tells guacd to check the host's certificate and to use Network Level Authentication. Windows creates its own remote desktop certificate by default, and guacd refuses it. Issue one from your certificate authority instead, for the name that you enter as the target's host.
+
+Then add that authority to the trusted certificates of the Sliprail server. On Debian and Ubuntu:
+
+```sh
+sudo cp your-ca.crt /usr/local/share/ca-certificates/
+sudo update-ca-certificates
+sudo docker restart guacd
+```
 
 ### 5. Add the target and try it
 
@@ -65,7 +83,7 @@ Sliprail tells guacd to check the host's certificate and to use Network Level Au
 3. Request access, have it approved, and select **Open desktop**.
 4. Close the session, then find it under **Sessions** and select **Play recording**.
 
-Sliprail's own tests use a stand-in for guacd. Do step 4 with your version of guacd before you rely on it.
+Sliprail is tested with guacd 1.6.0 and the desktop server of FreeRDP, not with Windows itself. So do step 4 with your own hosts before you rely on it.
 
 ## Play a recording elsewhere
 
@@ -81,8 +99,8 @@ guacenc -s 1280x800 sliprail-session-<id>.guac
 | --- | --- |
 | "Remote desktop is not set up on this server" | `SLIPRAIL_GUACD_ADDR` is missing, or Sliprail has not restarted since you set it |
 | "Sliprail could not reach guacd" | guacd is running, and `SLIPRAIL_GUACD_ADDR` is right |
-| "guacd refused the connection" | guacd has RDP support. On Debian and Ubuntu, that is the `libguac-client-rdp0` package. |
-| "This session could not be recorded, so it was not started" | The shared folder in step 2 |
+| "guacd refused the connection" | guacd has RDP support. With a package, that can be a second one, such as `libguac-client-rdp0`. |
+| "This session could not be recorded, so it was not started" | The shared folder in step 1, and that guacd has it at the same path |
 | The session opens, then ends at once | The host's certificate in step 4, the password, and whether guacd can reach the host on port 3389. guacd's own log has the detail. |
 
 For a session that did not start, the audit log has more detail under `session.failed`.
