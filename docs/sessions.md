@@ -9,7 +9,7 @@ This guide explains what happens when someone connects: what is recorded, what i
 | Terminal output | All of it, as a recording that can be played back, searched, and downloaded |
 | Commands | A list with times, checked against your rules |
 | Files copied with `sftp` or `scp` | Path, direction, size, and SHA-256, but not the contents |
-| Passwords | Never |
+| Passwords | Not if the target hides them, as at a normal password question. A password that appears on the screen is in the recording, for example one that is part of a command, or one that is typed or pasted before the question comes |
 
 When a session ends, its recording is sealed. Its SHA-256 goes into the audit log, so a later change to the recording can be found. Recordings are encrypted on the disk. If someone changes the file, the console still shows what comes before the change, and says that the recording was changed.
 

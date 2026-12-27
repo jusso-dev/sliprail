@@ -96,7 +96,8 @@ func TestEnterAfterOutputWithoutALineBreak(t *testing.T) {
 	}
 }
 
-// The paste arrives in two packets, at every place where it can be cut.
+// The paste arrives in two packets, at every place where it can be cut. If the password comes in a packet of its own, a few milliseconds after
+// Enter, the terminal shows it, with or without Sliprail. It must still not be in the log.
 func TestPasswordInTwoPackets(t *testing.T) {
 	onlyLinux(t)
 	const paste = "bash ask\rhunter2\r"
@@ -112,7 +113,7 @@ func TestPasswordInTwoPackets(t *testing.T) {
 					r.waitFor("got 7", 1)
 					r.waitForPrompt()
 					log := earlyShell(t, r)
-					if r.shows("unter2") {
+					if cut < strings.Index(paste, "hunter2") && r.shows("unter2") {
 						t.Errorf("ECHO: %s", entries(log))
 					}
 					if log.holds("hunter2") {
