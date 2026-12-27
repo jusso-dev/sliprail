@@ -513,6 +513,8 @@ export interface DashboardSummary {
   audit_chain: AuditVerification;
   freeze?: FreezeState;
   siem?: { failing: boolean; required: boolean; waiting: number };
+  /** Only if the disk of the server has little space left. */
+  disk?: { free_bytes: number; full: boolean } | null;
   /** Sliprail connects only to servers whose host key is saved. */
   strict_host_key?: boolean;
   /** What a new server still needs. Only for administrators, and only until someone has connected to a target. */

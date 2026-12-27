@@ -95,7 +95,7 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, folder := range s.dataFolders() {
-		if free, known := store.FreeSpace(folder.path); known && free < 8<<20 {
+		if free, known := store.FreeSpace(folder.path); known && free < store.NoSpace {
 			WriteError(w, http.StatusServiceUnavailable, "the disk with the "+folder.name+" is full")
 			return
 		}
@@ -591,6 +591,14 @@ func (s *Server) handleDashboardSummary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	recStorage := s.recordings.get(s.Cfg.RecordingsDir, time.Now())
+	var disk map[string]any // only if there is little space
+	var paths []string
+	for _, folder := range s.dataFolders() {
+		paths = append(paths, folder.path)
+	}
+	if _, free, known := store.LeastSpace(paths...); known && free < store.EnoughSpace {
+		disk = map[string]any{"free_bytes": free, "full": free < store.NoSpace}
+	}
 	setup, err := s.setupProgress(ctx, user, targets, counts.TotalSessions)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "failed to load the setup progress")
@@ -600,6 +608,7 @@ func (s *Server) handleDashboardSummary(w http.ResponseWriter, r *http.Request) 
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"setup":                   setup,
 		"siem":                    siem,
+		"disk":                    disk,
 		"strict_host_key":         s.Cfg.SSHStrictHostKey,
 		"org_name":                s.Cfg.OrgName,
 		"data_residency":          s.Cfg.DataResidency,

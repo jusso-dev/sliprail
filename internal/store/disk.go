@@ -27,3 +27,21 @@ func CannotWrite(err error) bool {
 	text := err.Error()
 	return DiskFull(err) || strings.Contains(text, "database is locked") || strings.Contains(text, "disk I/O error")
 }
+
+// How much space a server needs. Below EnoughSpace somebody should act, and below LittleSpace at once. Below NoSpace, nothing may be saved
+// any more, such as the page of a database or the next part of a recording.
+const (
+	EnoughSpace = 2 << 30
+	LittleSpace = 200 << 20
+	NoSpace     = 8 << 20
+)
+
+// LeastSpace returns the folder whose disk has the least space left, out of those where that is known.
+func LeastSpace(dirs ...string) (dir string, free int64, known bool) {
+	for _, d := range dirs {
+		if n, ok := FreeSpace(d); ok && (!known || n < free) {
+			dir, free, known = d, n, true
+		}
+	}
+	return dir, free, known
+}

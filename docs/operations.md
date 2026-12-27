@@ -143,6 +143,8 @@ The supplied proxy settings allow `/metrics` only from private networks.
 
 ### If the disk is full
 
+When less than 2 GB is left, administrators see that on every page of the console, and the server checks say so.
+
 Sliprail does not let anyone work without a record. When it cannot write any more, open sessions end, and nobody can sign in, request access, or connect. A freeze cannot be saved either, but it still ends open sessions if you ask it to. People read that the disk of the server is full.
 
 1. Free some space. The recordings usually take the most. Move other files away first. If that is not enough, delete old recordings with [`sliprail prune-recordings`](cli.md#maintain-the-server), as far as your retention rules allow. It needs a little space to log what it deletes.

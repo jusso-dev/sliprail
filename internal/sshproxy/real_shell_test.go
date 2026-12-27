@@ -543,7 +543,7 @@ func TestRealShellPastingIsNotSlow(t *testing.T) {
 		time.Sleep(300 * time.Millisecond) // what is typed before cat starts is not shown
 		started := time.Now()
 		r.typeKeys(strings.Repeat("\tif x {\r\t\treturn y\r\t}\r", 70) + "\x04")
-		if took := time.Since(started); took > 5*time.Second {
+		if took := time.Since(started); took > 12*time.Second { // about 25 ms a line with the race detector on a busy computer
 			t.Errorf("210 indented lines took %v", took)
 		}
 		r.waitForPrompt()

@@ -15,6 +15,7 @@ import { APIError, UNREACHABLE, api, onUnreachable, type RefreshOptions } from '
 import { createLatestRequestTracker } from './lib/asyncGuard';
 import { readParam, withParam } from './lib/address';
 import { describeSignInProblem } from './lib/auth';
+import { diskNotice } from './lib/disk';
 import { useIdleSignOut } from './lib/idle';
 import { setTimeZone } from './lib/time';
 import { buildPlaybackDeepLink, formatRemaining, parsePlaybackDeepLink } from './lib/asciicast';
@@ -615,6 +616,11 @@ export function App() {
                 Lift freeze
               </button>
             )}
+          </div>
+        )}
+        {summary?.disk && (summary.disk.full || user.role === 'admin') && (
+          <div className="mb-5">
+            <Notice tone={summary.disk.full ? 'bad' : 'warn'}>{diskNotice(summary.disk, user.role === 'admin')}</Notice>
           </div>
         )}
         {summary?.siem?.failing && (summary.siem.required || user.role === 'admin' || user.role === 'auditor') && (

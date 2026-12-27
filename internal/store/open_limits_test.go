@@ -65,3 +65,13 @@ func TestWriteAheadLogShrinksAfterALongQuery(t *testing.T) {
 		t.Errorf("the log still has %d bytes", size())
 	}
 }
+
+func TestLeastSpace(t *testing.T) {
+	dir := t.TempDir()
+	if where, free, known := LeastSpace(filepath.Join(dir, "missing"), dir); !known || where != dir || free <= 0 {
+		t.Errorf("%q, %d, %v", where, free, known)
+	}
+	if _, _, known := LeastSpace(); known {
+		t.Error("no folder has no space")
+	}
+}
