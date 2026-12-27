@@ -67,7 +67,7 @@ export function RequestsView({
   onOpenRDP,
 }: RequestsViewProps) {
   const dialog = useActionDialog();
-  const [statusFilter, setStatusFilter] = useUrlState<string>('status', 'all');
+  const [statusFilter, setStatusFilter] = useUrlState<string>('status', 'all', ['pending', 'approved', 'break_glass', 'denied', 'expired', 'revoked']);
   const [searchQuery, setSearchQuery] = useUrlState<string>('q', '');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [actionError, setActionError] = useState('');

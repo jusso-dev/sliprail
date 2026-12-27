@@ -28,8 +28,8 @@ export function AuditView({ user }: { user: User }) {
   const [actorFilter, setActorFilter] = useUrlState<string>('person', '');
   const [searchFilter, setSearchFilter] = useUrlState<string>('q', '');
   const [timeWindowHours, setTimeWindowHours] = useUrlState<string>('hours', '');
-  const [outcomeFilter, setOutcomeFilter] = useUrlState<string>('outcome', '');
-  const [severityFilter, setSeverityFilter] = useUrlState<string>('severity', '');
+  const [outcomeFilter, setOutcomeFilter] = useUrlState<string>('outcome', '', ['success', 'denied', 'refused', 'failed']);
+  const [severityFilter, setSeverityFilter] = useUrlState<string>('severity', '', ['critical', 'high', 'medium', 'low', 'info']);
   const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
   const [verification, setVerification] = useState<AuditVerification | null>(null);
   const [health, setHealth] = useState<AuditHealthStatus | null>(null);

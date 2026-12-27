@@ -37,8 +37,12 @@ func csvSafeCell(s string) string {
 func (s *Server) handleExportRequests(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user := auth.UserFromContext(ctx)
-	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	limit, err := parseCSVExportLimit(r)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	statusFilter, err := choice(r.URL.Query(), "status", requestStatuses)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -145,16 +149,20 @@ func (s *Server) handleExportRequests(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExportSessions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user := auth.UserFromContext(ctx)
-	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	limit, err := parseCSVExportLimit(r)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	q := r.URL.Query() // the same filters as the list
+	statusFilter, protocol, err := sessionChoices(q)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	_, _, _ = s.PAM.ExpireStaleGrants(ctx)
 
-	q := r.URL.Query() // the same filters as the list
-	sessions, err := s.PAM.FindSessions(ctx, user, pam.SessionFilter{Status: statusFilter, Protocol: q.Get("protocol"), AlertsOnly: isTrue(q.Get("alerts")), Search: strings.TrimSpace(q.Get("q")), Limit: limit + 1, NoReasons: isToken(user)})
+	sessions, err := s.PAM.FindSessions(ctx, user, pam.SessionFilter{Status: statusFilter, Protocol: protocol, AlertsOnly: isTrue(q.Get("alerts")), Search: strings.TrimSpace(q.Get("q")), Limit: limit + 1, NoReasons: isToken(user)})
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -86,6 +86,12 @@ type QueryFilter struct {
 	Offset    int
 }
 
+// Outcomes and Severities are the values that an entry can have.
+var (
+	Outcomes   = []string{"success", "denied", "refused", "failed"}
+	Severities = []string{"info", "low", "medium", "high", "critical"}
+)
+
 // VerificationResult reports the integrity check outcome for the audit hash chain.
 type VerificationResult struct {
 	Valid       bool   `json:"valid"`

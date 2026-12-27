@@ -431,6 +431,7 @@ paths:
           description: Only requests with this status
           schema:
             type: string
+            enum: [pending, approved, denied, expired, revoked]
         - name: emergency
           in: query
           description: `1` for emergency access only
@@ -600,6 +601,7 @@ paths:
           description: Only sessions with this status
           schema:
             type: string
+            enum: [active, ended, killed, expired, failed]
         - name: protocol
           in: query
           description: `ssh`, `rdp`, `kubernetes`, or `cloud_cli`
@@ -928,10 +930,12 @@ paths:
           in: query
           schema:
             type: string
+            enum: [info, low, medium, high, critical]
         - name: outcome
           in: query
           schema:
             type: string
+            enum: [success, denied, refused, failed]
         - name: q
           in: query
           description: Free-text search query (up to 200 characters)

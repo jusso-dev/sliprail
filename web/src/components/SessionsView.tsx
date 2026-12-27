@@ -63,8 +63,8 @@ function SessionList({ user, refreshed, onRefresh, onOpenPlayback, onWatchLive }
   const dialog = useActionDialog();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [error, setError] = useState('');
-  const [status, setStatus] = useUrlState<string>('status', 'all');
-  const [protocol, setProtocol] = useUrlState<string>('protocol', 'all');
+  const [status, setStatus] = useUrlState<string>('status', 'all', ['active', 'ended', 'killed', 'expired', 'failed']);
+  const [protocol, setProtocol] = useUrlState<string>('protocol', 'all', ['ssh', 'rdp', 'kubernetes', 'cloud_cli']);
   const [alerts, setAlerts] = useUrlState<'any' | 'yes'>('alerts', 'any');
   const [query, setQuery] = useUrlState<string>('q', '');
   const [checking, setChecking] = useState(false);

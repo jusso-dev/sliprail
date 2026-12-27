@@ -172,7 +172,7 @@ Usage:
   sliprail cli login    --server <url> --email <email> [--password-env VAR | --demo] [--totp 123456]
   sliprail cli whoami   [--session-file <path>] [--json]
   sliprail cli logout   [--session-file <path>]
-  sliprail cli targets  [--protocol ssh|rdp|kubernetes|cloud_cli] [--env production|staging|dev] [--tag <tag>] [--status active|maintenance] [--json]
+  sliprail cli targets  [--protocol ssh|rdp|kubernetes|cloud_cli] [--env production|staging|development] [--tag <tag>] [--status active|maintenance] [--json]
   sliprail cli requests    [--status pending|approved|denied|expired|revoked] [--search <text>] [--limit <n>] [--mine] [--json]
   sliprail cli request     --target <name-or-id> --reason <text> [--duration 15] [--ticket CHG-...] [--starts-at RFC3339] [--wait] [--json]
   sliprail cli break-glass --target <name-or-id> --ticket <INC-...> --reason <text> [--duration 15] [--json]
@@ -676,10 +676,10 @@ func runCLILogout(args []string, streams cliIO) int {
 func runCLITargets(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli targets", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
-	proto := fs.String("protocol", "", "Filter by protocol (ssh, rdp, kubernetes, cloud_cli)")
-	env := fs.String("env", "", "Filter by environment (production, staging, dev)")
+	proto := choiceFlag(fs, "protocol", "Filter by protocol", "ssh", "rdp", "kubernetes", "cloud_cli")
+	env := choiceFlag(fs, "env", "Filter by environment", "production", "staging", "development")
 	tagFilter := fs.String("tag", "", "Filter by target tag (case-insensitive)")
-	statusFilter := fs.String("status", "", "Filter by target status (active, maintenance)")
+	statusFilter := choiceFlag(fs, "status", "Filter by target status", "active", "maintenance")
 	sessionFile := fs.String("session-file", "", "Override local session file path")
 	jsonOut := fs.Bool("json", false, "Output JSON")
 	if err := fs.Parse(args); err != nil {
@@ -780,7 +780,7 @@ func (l listFlags) warnAboutMore(w io.Writer) {
 func runCLIRequests(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli requests", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
-	status := fs.String("status", "", "Filter by status (pending, approved, denied, expired, revoked)")
+	status := choiceFlag(fs, "status", "Filter by status", requestStatuses...)
 	mine := fs.Bool("mine", false, "Only show requests submitted by the currently signed-in user")
 	list := addListFlags(fs, "target, person, ticket, or reason")
 	sessionFile := fs.String("session-file", "", "Override local session file path")
@@ -1517,8 +1517,8 @@ func runCLIAudit(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli audit", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
 	action := fs.String("action", "", "Filter by audit action (e.g. access.break_glass_invoked)")
-	severity := fs.String("severity", "", "Filter by severity (info, low, medium, high, critical)")
-	outcome := fs.String("outcome", "", "Filter by outcome (success, denied, failed, refused)")
+	severity := choiceFlag(fs, "severity", "Filter by severity", audit.Severities...)
+	outcome := choiceFlag(fs, "outcome", "Filter by outcome", audit.Outcomes...)
 	actor := fs.String("actor", "", "Filter by actor email")
 	q := fs.String("q", "", "Free-text search across audit fields")
 	limit := fs.Int("limit", 50, "Maximum events to return (1-500)")
@@ -2483,8 +2483,8 @@ func runCLIAuditExport(args []string, streams cliIO) int {
 	fs.SetOutput(streams.Err)
 	format := fs.String("format", "", "Export format: jsonl, cef (Sentinel/Wedgetail), or csv (default: what the name of --out ends in, or jsonl)")
 	action := fs.String("action", "", "Filter by audit action")
-	severity := fs.String("severity", "", "Filter by severity (info|low|medium|high|critical)")
-	outcome := fs.String("outcome", "", "Filter by outcome (success|denied|refused|failed)")
+	severity := choiceFlag(fs, "severity", "Filter by severity", audit.Severities...)
+	outcome := choiceFlag(fs, "outcome", "Filter by outcome", audit.Outcomes...)
 	actor := fs.String("actor", "", "Filter by actor email")
 	query := fs.String("q", "", "Full-text search filter")
 	since := fs.String("since", "", "Optional start bound (YYYY-MM-DD or RFC3339)")
@@ -2805,7 +2805,7 @@ func runCLITokenRevoke(args []string, streams cliIO) int {
 func runCLICredentials(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli credentials", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
-	provider := fs.String("provider", "", "Filter by vault provider (local, keyring, azure_key_vault)")
+	provider := choiceFlag(fs, "provider", "Filter by vault provider", "local", "keyring", "azure_key_vault")
 	staleOnly := fs.Bool("stale", false, "Only list credentials older than --max-age-days")
 	maxAgeDays := fs.Int("max-age-days", 90, "Rotation age threshold in days used with --stale")
 	jsonOut := fs.Bool("json", false, "Output raw JSON")
@@ -2930,17 +2930,17 @@ func runCLISSHCA(args []string, streams cliIO) int {
 }
 
 func runCLISessionsExport(args []string, streams cliIO) int {
-	return runCLICSVLedgerExport("cli sessions-export", "/api/v1/sessions/export", "sessions", args, streams)
+	return runCLICSVLedgerExport("cli sessions-export", "/api/v1/sessions/export", "sessions", sessionStatuses, args, streams)
 }
 
 func runCLIRequestsExport(args []string, streams cliIO) int {
-	return runCLICSVLedgerExport("cli requests-export", "/api/v1/requests/export", "requests", args, streams)
+	return runCLICSVLedgerExport("cli requests-export", "/api/v1/requests/export", "requests", requestStatuses, args, streams)
 }
 
-func runCLICSVLedgerExport(cmdName, endpoint, label string, args []string, streams cliIO) int {
+func runCLICSVLedgerExport(cmdName, endpoint, label string, statuses, args []string, streams cliIO) int {
 	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
-	status := fs.String("status", "", "Optional status filter")
+	status := choiceFlag(fs, "status", "Filter by status", statuses...)
 	outPath := fs.String("out", "", "Destination CSV path (0600); writes to stdout if omitted")
 	sessionFile := fs.String("session-file", "", "Override local session file path")
 	if err := fs.Parse(args); err != nil {

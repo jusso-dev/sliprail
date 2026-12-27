@@ -995,8 +995,13 @@ func (s *Server) handleListRequests(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	status, err := choice(q, "status", requestStatuses)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	reqs, err := s.PAM.FindRequests(r.Context(), auth.UserFromContext(r.Context()), pam.RequestFilter{
-		Status: q.Get("status"), EmergencyOnly: isTrue(q.Get("emergency")), Search: search,
+		Status: status, EmergencyOnly: isTrue(q.Get("emergency")), Search: search,
 		Limit: limit + 1, WithApprovals: true, NeedsActionFirst: true,
 	})
 	if err != nil {
@@ -1290,8 +1295,13 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	status, protocol, err := sessionChoices(q)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	sessions, err := s.PAM.FindSessions(r.Context(), auth.UserFromContext(r.Context()), pam.SessionFilter{
-		Status: q.Get("status"), Protocol: q.Get("protocol"), AlertsOnly: isTrue(q.Get("alerts")), Search: search,
+		Status: status, Protocol: protocol, AlertsOnly: isTrue(q.Get("alerts")), Search: search,
 		Limit: limit + 1, ActiveFirst: true, NoReasons: isToken(auth.UserFromContext(r.Context())),
 	})
 	if err != nil {
@@ -1910,8 +1920,14 @@ func parseAuditFilter(r *http.Request) (audit.QueryFilter, error) {
 	}
 	action := strings.TrimSpace(q.Get("action"))
 	actor := strings.TrimSpace(q.Get("actor"))
-	outcome := strings.TrimSpace(q.Get("outcome"))
-	severity := strings.TrimSpace(q.Get("severity"))
+	outcome, err := choice(q, "outcome", audit.Outcomes)
+	if err != nil {
+		return audit.QueryFilter{}, err
+	}
+	severity, err := choice(q, "severity", audit.Severities)
+	if err != nil {
+		return audit.QueryFilter{}, err
+	}
 	search := strings.TrimSpace(q.Get("q"))
 	sessionID := strings.TrimSpace(q.Get("session_id"))
 	grantID := strings.TrimSpace(q.Get("grant_id"))
@@ -1919,7 +1935,6 @@ func parseAuditFilter(r *http.Request) (audit.QueryFilter, error) {
 		return audit.QueryFilter{}, errors.New("audit search query q cannot exceed 200 characters")
 	}
 	if utf8.RuneCountInString(action) > 128 || utf8.RuneCountInString(actor) > 254 ||
-		utf8.RuneCountInString(outcome) > 32 || utf8.RuneCountInString(severity) > 32 ||
 		utf8.RuneCountInString(sessionID) > 128 || utf8.RuneCountInString(grantID) > 128 {
 		return audit.QueryFilter{}, errors.New("audit filter parameter exceeds maximum permitted length")
 	}
