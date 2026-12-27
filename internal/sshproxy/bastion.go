@@ -1322,7 +1322,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 		endAction = "session.expired"
 	}
 	if g.audit != nil {
-		_, _ = g.audit.Record(context.Background(), audit.Entry{
+		g.audit.RecordAfterwards(audit.Entry{
 			Action:     endAction,
 			Outcome:    "success",
 			ActorID:    user.ID,
@@ -1344,7 +1344,7 @@ func (g *Gateway) proxyBastionSessionChannel(
 			},
 		})
 		if recPath != "" && recSHA != "" {
-			_, _ = g.audit.Record(context.Background(), audit.Entry{
+			g.audit.RecordAfterwards(audit.Entry{
 				Action:     "session.recording_sealed",
 				Outcome:    "success",
 				ActorEmail: "system:recorder",

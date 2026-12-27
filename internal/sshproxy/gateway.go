@@ -240,6 +240,9 @@ func explainSSHError(err error, target pam.Target) string {
 }
 
 func explainCredentialError(err error) string {
+	if store.DiskFull(err) {
+		return store.DiskFullMessage
+	}
 	if errors.Is(err, broker.ErrHostNotAllowed) {
 		return "The credential for this target may not be used for this host. Ask an administrator to check it."
 	}
@@ -969,7 +972,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		endAction = "session.expired"
 	}
 	if g.audit != nil {
-		_, _ = g.audit.Record(context.Background(), audit.Entry{
+		g.audit.RecordAfterwards(audit.Entry{
 			Action:     endAction,
 			Outcome:    "success",
 			ActorID:    user.ID,
@@ -990,7 +993,7 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 		if recPath != "" && recSHA != "" {
-			_, _ = g.audit.Record(context.Background(), audit.Entry{
+			g.audit.RecordAfterwards(audit.Entry{
 				Action:     "session.recording_sealed",
 				Outcome:    "success",
 				ActorEmail: "system:recorder",

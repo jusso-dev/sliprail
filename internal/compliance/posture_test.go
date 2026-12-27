@@ -96,8 +96,8 @@ func TestCompliancePostureEndpointRBACScopedTokenAndLiveUpdates(t *testing.T) {
 	}
 
 	before := fetchPosture(audTok, "")
-	if len(before.Checks) != 19 {
-		t.Fatalf("expected 19 posture checks, got %d", len(before.Checks))
+	if len(before.Checks) != 20 {
+		t.Fatalf("expected 20 posture checks, got %d", len(before.Checks))
 	}
 	findCheck := func(r compliance.PostureReport, id string) compliance.PostureCheck {
 		for _, c := range r.Checks {

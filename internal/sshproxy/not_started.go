@@ -7,6 +7,7 @@ import (
 
 	"github.com/jusso-dev/sliprail/internal/audit"
 	"github.com/jusso-dev/sliprail/internal/pam"
+	"github.com/jusso-dev/sliprail/internal/store"
 )
 
 // startStage is a step on the way to a session.
@@ -36,6 +37,9 @@ func (g *Gateway) notStarted(session audit.Entry, stage startStage, err error, d
 		session.Details = map[string]any{"stage": string(stage), "error": err.Error()}
 		maps.Copy(session.Details, details)
 		_, _ = g.audit.Record(context.Background(), session)
+	}
+	if store.DiskFull(err) {
+		return store.DiskFullMessage
 	}
 	host := session.TargetName
 	switch stage {

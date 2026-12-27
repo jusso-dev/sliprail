@@ -343,6 +343,8 @@ func EvaluatePosture(ctx context.Context, cfg *config.Config, cfgErr error, live
 		}
 	}
 
+	add(checkFreeSpace(dbPath, recDir))
+
 	if st != nil {
 		add(checkRecordingEncryption(ctx, st, cfg.EncryptRecordings))
 
@@ -702,6 +704,35 @@ func countPlainRecordings(ctx context.Context, st *store.Store) (count int, err 
 		}
 	}
 	return count, rows.Err()
+}
+
+// checkFreeSpace looks at the disks with the database and the recordings. When one is full, open sessions end, and nobody can connect.
+func checkFreeSpace(dbPath, recDir string) PostureCheck {
+	const enough, little = 2 << 30, 200 << 20
+	free, where := int64(-1), ""
+	for _, dir := range []string{filepath.Dir(dbPath), recDir} {
+		if dbPath == ":memory:" || strings.HasPrefix(dbPath, "file:") {
+			break
+		}
+		if n, known := store.FreeSpace(dir); known && (free < 0 || n < free) {
+			free, where = n, dir
+		}
+	}
+	check := PostureCheck{ID: "storage.free_space", Status: "pass", Summary: "The free space on the disk is not known."}
+	if free < 0 {
+		return check
+	}
+	check.Summary = fmt.Sprintf("The disk with %s has %.1f GB free.", where, float64(free)/(1<<30))
+	if free >= enough {
+		return check
+	}
+	check.Status = "warn"
+	if free < little {
+		check.Status = "fail"
+		check.Summary = fmt.Sprintf("The disk with %s has only %d MB free.", where, free>>20)
+	}
+	check.Recommendation = "Free some space, or move the data to a larger disk. When it is full, open sessions end, and nobody can sign in or connect."
+	return check
 }
 
 // checkDatabaseFile returns an error if the database file is damaged. On its own, as in "sliprail doctor", it checks everything. That takes

@@ -78,7 +78,11 @@ func (s *Service) EnableFreeze(ctx context.Context, actor *auth.User, clientIP, 
 		settingKeyGlobalFreeze, string(encoded), actor.Email, nowStr,
 	)
 	if err != nil {
-		return FreezeState{}, 0, fmt.Errorf("persist freeze state: %w", err)
+		if killActiveSessions && s.terminator != nil { // the part that needs no disk
+			ended := s.terminator.KillAll(actor.Email, "Emergency access freeze: "+reason)
+			return FreezeState{}, ended, notSaved(fmt.Sprintf("The freeze is not on. Open connections that were cut: %d.", ended), err)
+		}
+		return FreezeState{}, 0, notSaved("The freeze is not on.", err)
 	}
 
 	killed := 0

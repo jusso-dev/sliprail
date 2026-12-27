@@ -28,15 +28,16 @@ type CommandGuard struct {
 	identity audit.Entry // who, where, and which session; copied into every event
 	tier     int
 
-	mu     sync.Mutex
-	parser *CommandParser
-	seq    int
-	queue  []logEntry // held back until the host shows what they were
-	hidden int        // how many lines in a row the log could not show
-	quiet  int        // how many of the lines in a row that it left out call for an alert
-	failed error      // a problem with writing to the log that Input has not reported yet
-	ended  bool       // Finish was called
-	timer  bool       // flush will run
+	mu      sync.Mutex
+	parser  *CommandParser
+	seq     int
+	unsaved int        // commands that could not be logged. The session ends then, and they do not run
+	queue   []logEntry // held back until the host shows what they were
+	hidden  int        // how many lines in a row the log could not show
+	quiet   int        // how many of the lines in a row that it left out call for an alert
+	failed  error      // a problem with writing to the log that Input has not reported yet
+	ended   bool       // Finish was called
+	timer   bool       // flush will run
 
 	unfinished    string // earlier lines of a command that continues
 	statement     string // the lines so far of a statement that is not finished
@@ -191,7 +192,7 @@ func (g *CommandGuard) Command(command string) (*BlockedCommand, error) {
 func (g *CommandGuard) Count() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.seq
+	return g.seq - g.unsaved
 }
 
 // check applies the rules to a command, logs it, and reports whether a rule stopped it. The rules also see any
@@ -480,38 +481,50 @@ func (g *CommandGuard) write(entry logEntry) error {
 	if !entry.redacted {
 		g.quiet = 0
 	}
-	if err := g.pam.RecordCommand(context.Background(), g.identity.SessionID, entry.seq, entry.elapsed, command, entry.redacted, v.flagged, v.reason); err != nil {
-		return err
+	events := []audit.Entry{g.event("session.command", "success", "", "", map[string]any{"seq": entry.seq, "elapsed_seconds": entry.elapsed,
+		"command": command, "redacted": entry.redacted, "flagged": v.flagged, "flag_rule": v.ruleID, "policy_killed": v.kill})}
+	alert := map[string]any{"seq": entry.seq, "elapsed_seconds": entry.elapsed, "rule_id": v.ruleID, "command": command}
+	switch {
+	case v.flagged && v.kill:
+		events = append(events, g.event("session.policy_killed", "refused", "critical", v.reason, alert))
+	case v.flagged:
+		events = append(events, g.event("session.command_flagged", "success", cmp.Or(v.severity, "high"), v.reason, alert))
 	}
-	details := map[string]any{"seq": entry.seq, "elapsed_seconds": entry.elapsed, "command": command, "redacted": entry.redacted,
-		"flagged": v.flagged, "flag_rule": v.ruleID, "policy_killed": v.kill}
-	if err := g.record("session.command", "success", "", "", details); err != nil {
+	if g.audit == nil {
+		events = nil
+	}
+	if err := g.pam.RecordCommand(context.Background(), g.identity.SessionID, entry.seq, entry.elapsed, command, entry.redacted, v.flagged, v.reason, events...); err != nil {
+		g.unsaved++
 		return err
 	}
 	if !v.flagged {
+		return nil
+	}
+	if v.kill {
+		_ = g.recorder.WriteMarker(fmt.Sprintf("Blocked, and the session ended: %s (%s)", v.reason, v.ruleID))
 		return nil
 	}
 	alerts := "Alert"
 	if g.recorder.ElapsedSeconds()-entry.elapsed > 0.5 { // the alert had to wait, so other lines can have come in between
 		alerts = "Alert about the line entered at " + formatElapsed(entry.elapsed)
 	}
-	alert := map[string]any{"seq": entry.seq, "elapsed_seconds": entry.elapsed, "rule_id": v.ruleID, "command": command}
-	if !v.kill {
-		_ = g.recorder.WriteMarker(fmt.Sprintf("%s: %s (%s)", alerts, v.reason, v.ruleID))
-		return g.record("session.command_flagged", "success", cmp.Or(v.severity, "high"), v.reason, alert)
-	}
-	_ = g.recorder.WriteMarker(fmt.Sprintf("Blocked, and the session ended: %s (%s)", v.reason, v.ruleID))
-	return g.record("session.policy_killed", "refused", "critical", v.reason, alert)
+	_ = g.recorder.WriteMarker(fmt.Sprintf("%s: %s (%s)", alerts, v.reason, v.ruleID))
+	return nil
+}
+
+// event is an audit event about this session.
+func (g *CommandGuard) event(action, outcome, severity, reason string, details map[string]any) audit.Entry {
+	e := g.identity
+	maps.Copy(details, g.identity.Details)
+	e.Action, e.Outcome, e.Severity, e.Reason, e.Details = action, outcome, severity, reason, details
+	return e
 }
 
 func (g *CommandGuard) record(action, outcome, severity, reason string, details map[string]any) error {
 	if g.audit == nil {
 		return nil
 	}
-	e := g.identity
-	maps.Copy(details, g.identity.Details)
-	e.Action, e.Outcome, e.Severity, e.Reason, e.Details = action, outcome, severity, reason, details
-	_, err := g.audit.Record(context.Background(), e)
+	_, err := g.audit.Record(context.Background(), g.event(action, outcome, severity, reason, details))
 	return err
 }
 

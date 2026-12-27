@@ -768,7 +768,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 		details["error"] = strings.Join(fromGuacd, " ")
 	}
 	if s.audit != nil {
-		_, _ = s.audit.Record(context.Background(), audit.Entry{
+		s.audit.RecordAfterwards(audit.Entry{
 			Action:     endAction,
 			Outcome:    outcome,
 			Severity:   severity,
@@ -784,7 +784,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 			Details:    details,
 		})
 		if recPath != "" && recSHA != "" {
-			_, _ = s.audit.Record(context.Background(), audit.Entry{
+			s.audit.RecordAfterwards(audit.Entry{
 				Action:     "session.recording_sealed",
 				Outcome:    "success",
 				ActorEmail: "system:recorder",

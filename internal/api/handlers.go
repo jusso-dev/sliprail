@@ -59,6 +59,19 @@ func (s *Server) handleHealthzAudit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type dataFolder struct{ name, path string }
+
+// dataFolders are the folders that must have space, or nobody can sign in or connect.
+func (s *Server) dataFolders() (folders []dataFolder) {
+	if db := s.Cfg.DBPath; db != "" && db != ":memory:" && !strings.HasPrefix(db, "file:") {
+		folders = append(folders, dataFolder{"database", filepath.Dir(db)})
+	}
+	if dir := strings.TrimSpace(s.Cfg.RecordingsDir); dir != "" {
+		folders = append(folders, dataFolder{"recordings", dir})
+	}
+	return folders
+}
+
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.Ping(r.Context()); err != nil {
 		WriteError(w, http.StatusServiceUnavailable, "database unavailable")
@@ -78,6 +91,12 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			WriteError(w, http.StatusServiceUnavailable, "recordings directory unavailable")
+			return
+		}
+	}
+	for _, folder := range s.dataFolders() {
+		if free, known := store.FreeSpace(folder.path); known && free < 8<<20 {
+			WriteError(w, http.StatusServiceUnavailable, "the disk with the "+folder.name+" is full")
 			return
 		}
 	}

@@ -81,6 +81,24 @@ groups:
           summary: "Multiple high-risk SSH commands flagged by Sliprail guardrails"
           description: "{{ $value }} flagged commands were detected across live privileged SSH sessions in the last 15 minutes. Review active sessions and recordings."
 
+      - alert: SliprailDiskAlmostFull
+        expr: sliprail_disk_free_bytes < 2147483648
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The disk of Sliprail is almost full"
+          description: "The disk with the {{ $labels.folder }} on {{ $labels.instance }} has {{ $value | humanize1024 }}B left. When it is full, open sessions end, and nobody can sign in or connect."
+
+      - alert: SliprailDiskFull
+        expr: sliprail_disk_free_bytes < 209715200
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The disk of Sliprail is full, or will be very soon"
+          description: "The disk with the {{ $labels.folder }} on {{ $labels.instance }} has {{ $value | humanize1024 }}B left. Free some space now. The guide Run Sliprail says how."
+
       - alert: SliprailSQLiteWALLarge
         expr: sliprail_db_wal_bytes > 104857600
         for: 15m

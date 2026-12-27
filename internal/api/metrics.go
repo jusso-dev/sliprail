@@ -137,6 +137,13 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 	var totalCmds, flaggedCmds int
 	_ = db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(flagged), 0) FROM session_commands`).Scan(&totalCmds, &flaggedCmds)
+	b.WriteString("# HELP sliprail_disk_free_bytes Space left on the disk with the database or the recordings, in bytes.\n")
+	b.WriteString("# TYPE sliprail_disk_free_bytes gauge\n")
+	for _, folder := range s.dataFolders() {
+		if free, known := store.FreeSpace(folder.path); known {
+			fmt.Fprintf(&b, "sliprail_disk_free_bytes{folder=\"%s\"} %d\n", folder.name, free)
+		}
+	}
 	b.WriteString("# HELP sliprail_commands_total Total audited SSH commands recorded across sessions.\n")
 	b.WriteString("# TYPE sliprail_commands_total counter\n")
 	fmt.Fprintf(&b, "sliprail_commands_total %d\n", totalCmds)

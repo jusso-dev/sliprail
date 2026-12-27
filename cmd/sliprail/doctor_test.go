@@ -68,8 +68,8 @@ func TestDoctorHardenedProductionPassAndStrictMode(t *testing.T) {
 	if report.OverallStatus != "pass" || report.Failures != 0 || report.Warnings != 0 {
 		t.Fatalf("expected hardened config to pass with 0 warnings and 0 failures, got: %+v", report)
 	}
-	if report.Passed != 19 {
-		t.Fatalf("expected all 19 checks passing, got %d", report.Passed)
+	if report.Passed != 20 {
+		t.Fatalf("expected all 20 checks passing, got %d", report.Passed)
 	}
 }
 

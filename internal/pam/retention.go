@@ -79,6 +79,11 @@ func (s *Service) PruneRecordings(ctx context.Context, olderThanDays int, dryRun
 		EligibleSessions: len(candidates),
 	}
 
+	if !dryRun && len(candidates) > 0 {
+		if err := s.canSave(ctx); err != nil {
+			return res, fmt.Errorf("nothing was deleted, because the log could not say so: %w", err)
+		}
+	}
 	var problems []error
 	for _, c := range candidates {
 		if s.recordingsDir != "" && !recordingPathWithinDir(s.recordingsDir, c.path) {
@@ -218,4 +223,15 @@ func recordingPathWithinDir(dir, filePath string) bool {
 		return false
 	}
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// canSave tries to save something small and removes it again. A recording must not be deleted if the log cannot say so.
+func (s *Service) canSave(ctx context.Context) error {
+	const key = "disk_check"
+	_, err := s.db.ExecContext(ctx, `INSERT INTO system_settings (key, value_json, updated_by, updated_at) VALUES (?, ?, 'system', '')
+		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`, key, `"`+strings.Repeat("0", 128<<10)+`"`)
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM system_settings WHERE key = ?`, key)
+	}
+	return err
 }

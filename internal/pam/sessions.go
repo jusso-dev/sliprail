@@ -164,38 +164,69 @@ func (s *Service) UpdateSessionHostKey(ctx context.Context, sessionID, fingerpri
 // FinalizeSession updates a completed, killed, expired, or failed session with its recording digest and counts.
 func (s *Service) FinalizeSession(ctx context.Context, sessionID string, status SessionStatus, recordingPath, recordingSHA256 string, recordingBytes int64, commandCount int, terminatedBy, reason string) error {
 	nowStr := store.FormatTime(s.nowUTC())
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE pam_sessions
-		SET status = ?, recording_path = ?, recording_sha256 = ?, recording_bytes = ?,
-			command_count = ?, ended_at = ?, terminated_by = ?, termination_reason = ?
-		WHERE id = ?`,
-		string(status), recordingPath, recordingSHA256, recordingBytes,
-		commandCount, nowStr, terminatedBy, reason, sessionID,
-	)
-	if err != nil {
+	save := func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, `
+			UPDATE pam_sessions
+			SET status = ?, recording_path = ?, recording_sha256 = ?, recording_bytes = ?,
+				command_count = ?, ended_at = ?, terminated_by = ?, termination_reason = ?
+			WHERE id = ?`,
+			string(status), recordingPath, recordingSHA256, recordingBytes,
+			commandCount, nowStr, terminatedBy, reason, sessionID,
+		)
+		return err
+	}
+	if err := save(ctx); err != nil {
+		if store.CannotWrite(err) { // the session is over all the same, so it must not stay open in the lists
+			s.unsavedMu.Lock()
+			s.unsaved = append(s.unsaved, save)
+			s.unsavedMu.Unlock()
+		}
 		return fmt.Errorf("finalise pam session: %w", err)
 	}
 	return nil
 }
 
-// RecordCommand persists an extracted SSH command and increments the session command counter.
-func (s *Service) RecordCommand(ctx context.Context, sessionID string, seq int, elapsedSec float64, cmd string, redacted bool, flagged bool, flagReason string) error {
+// notSaved says what was done although it could not be saved.
+func notSaved(done string, err error) error {
+	if store.DiskFull(err) {
+		return errors.New(store.DiskFullMessage + " " + done)
+	}
+	return fmt.Errorf("this could not be saved: %w. %s", err, done)
+}
+
+// saveEndedSessions saves the ends of sessions that could not be saved when they ended, for example because the disk was full.
+func (s *Service) saveEndedSessions(ctx context.Context) {
+	s.unsavedMu.Lock()
+	defer s.unsavedMu.Unlock()
+	for len(s.unsaved) > 0 {
+		if err := s.unsaved[0](ctx); store.CannotWrite(err) {
+			return
+		} else if err != nil {
+			log.Printf("the end of a session could not be saved: %v", err)
+		}
+		s.unsaved = s.unsaved[1:]
+	}
+}
+
+// RecordCommand saves a command of a session together with the audit events about it. It saves all of them or none, so that the list of
+// commands and the audit log cannot differ. A command that could not be saved must not run.
+func (s *Service) RecordCommand(ctx context.Context, sessionID string, seq int, elapsedSec float64, cmd string, redacted bool, flagged bool, flagReason string, events ...audit.Entry) error {
 	cmd = PrintableCommand(cmd)
 	nowStr := store.FormatTime(s.nowUTC())
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO session_commands (session_id, seq, elapsed_seconds, command, redacted, flagged, flag_reason, recorded_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		sessionID, seq, elapsedSec, cmd, boolToInt(redacted), boolToInt(flagged), flagReason, nowStr,
-	)
-	if err != nil {
-		return fmt.Errorf("insert session command: %w", err)
-	}
-	if flagged {
-		_, _ = s.db.ExecContext(ctx, `UPDATE pam_sessions SET command_count = command_count + 1, flagged_command_count = flagged_command_count + 1 WHERE id = ?`, sessionID)
-	} else {
-		_, _ = s.db.ExecContext(ctx, `UPDATE pam_sessions SET command_count = command_count + 1 WHERE id = ?`, sessionID)
-	}
-	return nil
+	return audit.Change(ctx, s.db, s.audit, func(tx *sql.Tx) ([]audit.Entry, error) {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO session_commands (session_id, seq, elapsed_seconds, command, redacted, flagged, flag_reason, recorded_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			sessionID, seq, elapsedSec, cmd, boolToInt(redacted), boolToInt(flagged), flagReason, nowStr,
+		); err != nil {
+			return nil, fmt.Errorf("insert session command: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE pam_sessions SET command_count = command_count + 1, flagged_command_count = flagged_command_count + ? WHERE id = ?`,
+			boolToInt(flagged), sessionID); err != nil {
+			return nil, fmt.Errorf("count session command: %w", err)
+		}
+		return events, nil
+	})
 }
 
 // GetSession retrieves a single PAM session by ID.
@@ -633,6 +664,9 @@ func (s *Service) KillSession(ctx context.Context, actor *auth.User, clientIP, s
 		nowStr, actor.Email, reason, ses.ID,
 	)
 	if updErr != nil {
+		if liveKilled {
+			return PAMSession{}, notSaved("The connection was cut.", updErr)
+		}
 		return PAMSession{}, fmt.Errorf("mark session killed: %w", updErr)
 	}
 	affected, _ := updRes.RowsAffected()
@@ -1247,6 +1281,7 @@ func (s *Service) StartReaper(ctx context.Context, interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				s.saveEndedSessions(ctx)
 				_, _, _ = s.ExpireStaleGrants(ctx)
 			}
 		}

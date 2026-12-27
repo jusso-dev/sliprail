@@ -117,6 +117,7 @@ type Logger struct {
 	sink         *HTTPSink
 	listeners    []func(Event)
 	often        often
+	waiting      waitingRoom
 	verifyMu     sync.RWMutex
 	lastVerify   *VerificationResult
 	verified     *chainVerifier // furthest point in the ledger that this process has verified

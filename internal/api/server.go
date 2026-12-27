@@ -308,6 +308,12 @@ func WriteJSON(w http.ResponseWriter, status int, payload any) {
 
 // WriteError returns a structured JSON error payload.
 func WriteError(w http.ResponseWriter, status int, msg string) {
+	if store.DiskFullText(msg) { // it can come from anything that saves something
+		msg = store.DiskFullMessage
+	}
+	if strings.Contains(msg, store.DiskFullMessage) {
+		status = http.StatusInsufficientStorage
+	}
 	WriteJSON(w, status, map[string]string{"error": msg})
 }
 

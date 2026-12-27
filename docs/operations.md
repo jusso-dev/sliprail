@@ -120,7 +120,7 @@ If nobody can sign in as an administrator, run [`sliprail recover-admin`](cli.md
 | Address | Use |
 | --- | --- |
 | `/healthz` | The server is running |
-| `/readyz` | The database answers |
+| `/readyz` | The database answers, and there is space on the disk. Returns 503 if not |
 | `/healthz/audit` | The audit log is intact and the SIEM is getting events. Returns 503 if not |
 | `/metrics` | Prometheus metrics |
 
@@ -137,9 +137,17 @@ scrape_configs:
       - targets: ['pam.example.com.au']
 ```
 
-[`deploy/prometheus/alerts.yml`](../deploy/prometheus/alerts.yml) has alerts for a damaged audit log, a freeze, break-glass access that nobody has reviewed, requests that wait too long, and old credentials.
+[`deploy/prometheus/alerts.yml`](../deploy/prometheus/alerts.yml) has alerts for a damaged audit log, a freeze, break-glass access that nobody has reviewed, requests that wait too long, old credentials, and a disk that is almost full.
 
 The supplied proxy settings allow `/metrics` only from private networks.
+
+### If the disk is full
+
+Sliprail does not let anyone work without a record. When it cannot write any more, open sessions end, and nobody can sign in, request access, or connect. A freeze cannot be saved either, but it still ends open sessions if you ask it to. People read that the disk of the server is full.
+
+1. Free some space. The recordings usually take the most. Move other files away first. If that is not enough, delete old recordings with [`sliprail prune-recordings`](cli.md#maintain-the-server), as far as your retention rules allow. It needs a little space to log what it deletes.
+2. Leave the server running. It then logs the sessions that ended in the meantime by itself, each with the time when that happened (`happened_at`). If it stops first, it marks them as failed when it starts again.
+3. Check that `/readyz` answers with 200, and run `sliprail doctor`.
 
 ## Regular jobs
 

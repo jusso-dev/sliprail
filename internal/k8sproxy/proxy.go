@@ -37,6 +37,7 @@ import (
 	"github.com/jusso-dev/sliprail/internal/config"
 	"github.com/jusso-dev/sliprail/internal/pam"
 	"github.com/jusso-dev/sliprail/internal/sshproxy"
+	"github.com/jusso-dev/sliprail/internal/store"
 	"github.com/jusso-dev/sliprail/internal/vault"
 )
 
@@ -74,6 +75,7 @@ type session struct {
 	mu          sync.Mutex
 	clusterAuth []byte // vaulted service account token, wiped when the session ends
 	commands    int
+	unsaved     int // requests that could not be logged, so they were not sent
 	idleTimer   *time.Timer
 	ended       bool
 	execFailed  execFailure
@@ -281,7 +283,7 @@ func (s *Service) end(ses *session, status pam.SessionStatus, by, reason string)
 	}
 	vault.ZeroBytes(ses.clusterAuth)
 	ses.clusterAuth = nil
-	commands := ses.commands
+	commands := ses.commands - ses.unsaved
 	ses.mu.Unlock()
 
 	ses.cancel()
@@ -379,15 +381,23 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		if recordable {
 			alert = "" // recorded in full as a session of its own
 		}
-		s.record(ses, clientIP, audit.Entry{Action: "session.command", Outcome: "success",
-			Details: map[string]any{"command": pam.PrintableCommand(info.String()), "seq": seq}})
-		if err := s.pam.RecordCommand(r.Context(), ses.id, seq, time.Since(ses.started).Seconds(), info.String(), false, alert != "", alert); err != nil {
-			writeStatus(w, http.StatusInternalServerError, "InternalError", "Sliprail could not record this request, so it was not sent")
-			return
-		}
+		command := pam.PrintableCommand(info.String())
+		events := []audit.Entry{ses.event(clientIP, audit.Entry{Action: "session.command", Outcome: "success", Details: map[string]any{"command": command, "seq": seq}})}
 		if alert != "" {
-			s.record(ses, clientIP, audit.Entry{Action: "session.command_flagged", Outcome: "success", Severity: "high", Reason: alert,
-				Details: map[string]any{"command": pam.PrintableCommand(info.String()), "verb": info.verb, "path": decoded}})
+			events = append(events, ses.event(clientIP, audit.Entry{Action: "session.command_flagged", Outcome: "success", Severity: "high", Reason: alert,
+				Details: map[string]any{"command": command, "verb": info.verb, "path": decoded}}))
+		}
+		if err := s.pam.RecordCommand(r.Context(), ses.id, seq, time.Since(ses.started).Seconds(), info.String(), false, alert != "", alert, events...); err != nil {
+			log.Printf("kubernetes proxy: session %s: %v", ses.id, err)
+			ses.mu.Lock()
+			ses.unsaved++
+			ses.mu.Unlock()
+			message := "Sliprail could not record this request, so it was not sent"
+			if store.DiskFull(err) {
+				message += ". " + store.DiskFullMessage
+			}
+			writeStatus(w, http.StatusInternalServerError, "InternalError", message)
+			return
 		}
 	}
 
@@ -525,10 +535,8 @@ func (s *Service) refuse(w http.ResponseWriter, ses *session, clientIP, command,
 	writeStatus(w, http.StatusForbidden, "Forbidden", "Sliprail: "+reason)
 }
 
-func (s *Service) record(ses *session, clientIP string, e audit.Entry) {
-	if s.audit == nil {
-		return
-	}
+// event is an audit event about this session.
+func (ses *session) event(clientIP string, e audit.Entry) audit.Entry {
 	e.ActorID, e.ActorEmail, e.ActorRole = ses.user.ID, ses.user.Email, string(ses.user.Role)
 	e.TargetID, e.TargetName = ses.target.ID, ses.target.Name
 	e.SessionID, e.GrantID, e.ClientIP = ses.id, ses.grantID, clientIP
@@ -536,9 +544,19 @@ func (s *Service) record(ses *session, clientIP string, e audit.Entry) {
 		e.Details = map[string]any{}
 	}
 	e.Details["protocol"] = string(pam.ProtocolKubernetes)
-	if _, err := s.audit.Record(context.Background(), e); err != nil {
-		log.Printf("warning: could not record %s: %v", e.Action, err)
+	return e
+}
+
+func (s *Service) record(ses *session, clientIP string, e audit.Entry) {
+	if s.audit == nil {
+		return
 	}
+	e = ses.event(clientIP, e)
+	if e.Action == "session.ended" || e.Action == "session.expired" {
+		s.audit.RecordAfterwards(e)
+		return
+	}
+	_, _ = s.audit.Record(context.Background(), e) // which says so in the server's log if it fails
 }
 
 // writeStatus replies with a Kubernetes Status object, which kubectl prints as a readable error.

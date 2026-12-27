@@ -521,6 +521,10 @@ func (e *execRecording) record(action, reason string, details map[string]any) {
 	}
 	details["protocol"] = string(pam.ProtocolKubernetes)
 	entry.Details = details
+	if action == "session.ended" || action == "session.expired" {
+		e.svc.audit.RecordAfterwards(entry)
+		return
+	}
 	if _, err := e.svc.audit.Record(context.Background(), entry); err != nil {
 		log.Printf("warning: could not record %s: %v", action, err)
 	}

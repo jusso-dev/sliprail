@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -156,6 +157,9 @@ type Service struct {
 
 	recordingKeys     *recfile.Keys
 	encryptRecordings bool
+
+	unsavedMu sync.Mutex
+	unsaved   []func(context.Context) error // ends of sessions, see saveEndedSessions
 }
 
 // SetRecordingsDir configures the canonical recording storage root enforced during retention pruning
