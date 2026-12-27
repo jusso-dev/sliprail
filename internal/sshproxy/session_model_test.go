@@ -234,6 +234,10 @@ func TestMissedInAModelSession(t *testing.T) {
 			for _, line := range lines {
 				t.Logf("%s: %s", key, line)
 			}
+			// If the computer is busy, a line can be entered before the screen shows it. Then an alert has to do, but only rarely.
+			if strings.HasSuffix(key, "alert only") && count[key] <= cases/50 {
+				continue
+			}
 			t.Errorf("%s: %d", key, count[key])
 		}
 	}

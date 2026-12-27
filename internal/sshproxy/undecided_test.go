@@ -17,7 +17,7 @@ import (
 )
 
 // undecidedCase is one session. A step is keys, or PROMPT, SEE <text>, WAIT <time>, HOLD <time> (nothing that the host writes arrives
-// until then), AFTER <text> (the cursor is after it), or TMUX-SPLIT.
+// until then), AFTER <text> (the cursor is after it), or TMUX, also with another shell in it.
 type undecidedCase struct {
 	shell string
 	files map[string]string
@@ -58,8 +58,8 @@ func runUndecided(t *testing.T, cases map[string]undecidedCase) {
 					r.waitForCursorAfter(text)
 				} else if step == "PROMPT" {
 					r.waitForPrompt()
-				} else if step == "TMUX" {
-					r.play(inTmux)
+				} else if pane, ok := map[string]string{"TMUX": inTmux, "TMUX zsh": inTmuxZsh, "TMUX bash 5.2": inTmuxNewBash}[step]; ok {
+					r.play(pane)
 				} else if text, ok := strings.CutPrefix(step, "SEE "); ok {
 					r.waitFor(text, 1)
 					time.Sleep(150 * time.Millisecond)

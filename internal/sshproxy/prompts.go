@@ -26,7 +26,8 @@ const (
 
 var (
 	promptEnd   = regexp.MustCompile(`[$#%>❯»λ➜\x{e0b0}\x{e0b1}]\s*$`)
-	promptStart = regexp.MustCompile(`^\s*[❯»λ➜▶→]\s|^\.\.\. $`) // the last one is Python, waiting for the rest
+	promptStart = regexp.MustCompile(`^\s*[❯»λ➜▶→]\s|^\.\.\. +$`) // the last one is Python, waiting for the rest
+	pythonRest  = regexp.MustCompile(`^\.\.\. +$`)                // since 3.13 it indents the next line by itself
 	// progress matches the end of a progress report, such as "45%", "[ 45%]" or "[=====>", and of an arrow before a value,
 	// as in "[name] => ". The prompt of a database client can be "sales=> ", and that of a shell "sam 12% ".
 	progress = regexp.MustCompile(`(^|[\s\[(])\d+([.,]\d+)?\s?%[\])]?\s*$|#{4,}\s*$|^\s*#+$|={2,}>?\s*$|\S\s+[-=]>\s*$`)
@@ -53,7 +54,7 @@ func hasName(prompt string) bool {
 func promptKey(prompt string) string {
 	shape := promptShape(prompt)
 	switch {
-	case prompt == "... ": // Python waits for the rest
+	case pythonRest.MatchString(prompt):
 		return ">>> "
 	case shape == "", strings.TrimSpace(prompt) == "", isSensitivePromptLine(prompt):
 		return ""
@@ -155,7 +156,7 @@ func (b *promptBook) learn(prompt, line string) {
 	if hasName(prompt) && !restOfCommand.MatchString(prompt) { // the command is over, so "> " can be the question of a script again
 		maps.DeleteFunc(b.used, func(key string, _ int) bool { return restOfCommand.MatchString(strings.TrimPrefix(key, "=")) })
 	}
-	if b.knows(prompt) && prompt != "... " { // other lines end like that too, such as "Connecting... "
+	if b.knows(prompt) && !pythonRest.MatchString(prompt) { // other lines end like that too, such as "Connecting... "
 		b.last = prompt
 	}
 }

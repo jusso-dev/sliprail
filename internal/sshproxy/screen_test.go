@@ -9,35 +9,41 @@ import (
 
 func TestScreen(t *testing.T) {
 	for name, tc := range map[string]struct{ out, want string }{
-		"plain":                                {"$ ls -la", "$ ls -la"},
-		"new line":                             {"done\r\n$ id", "$ id"},
-		"backspace":                            {"$ lx\b \bs", "$ ls"},
-		"rewritten":                            {"$ first\r\x1b[K$ second", "$ second"},
-		"colours and title":                    {"\x1b]0;title\x07\x1b[1;32mme\x1b[0m$ id", "me$ id"},
-		"title ended the other way":            {"\x1b]0;title\x1b\\$ id", "$ id"},
-		"wraps":                                {"$ " + strings.Repeat("a", 18) + " \rbcd", "$ " + strings.Repeat("a", 18) + "bcd"},
-		"output after a line that got shorter": {"$ " + strings.Repeat("a", 18) + " \rbcd\r\x1b[K\x1b[A\x1b[4C\x1b[K\r\ndone", "done"},
-		"the same with a tab first":            {"$ " + strings.Repeat("a", 18) + " \rbcd\r\x1b[K\x1b[A\x1b[4C\x1b[K\r\n\tdone", "done"},
-		"a full row and an empty one":          {"$ " + strings.Repeat("a", 18) + " \rbcd\r\x1b[Kx", "$ " + strings.Repeat("a", 18) + "x"},
-		"a wide character at the end":          {"$ " + strings.Repeat("a", 17) + "日b\b\b\b\x1b[K日c", "$ " + strings.Repeat("a", 17) + " 日c"},
-		"edit on the row above":                {"$ " + strings.Repeat("a", 18) + " \rbcd\x1b[A\rX", "X " + strings.Repeat("a", 18) + "bcd"},
-		"down within the command":              {"$ " + strings.Repeat("a", 18) + " \rbcd\x1b[A\r\nX", "$ " + strings.Repeat("a", 18) + "Xcd"},
-		"a list below and back up":             {"$ ls f\r\nfile1 file2\r\nfile3\x1b[2A\r\x1b[6Cile", "$ ls file"},
-		"scroll region":                        {"\x1b[2;4r\x1b[2;1Ha\r\nb\r\nc\r\nd\x1b[2;1H", "b"},
-		"insert and delete rows":               {"\x1b[1;1Ha\r\nb\r\nc\x1b[2;1H\x1b[L\x1b[M", "b"},
-		"reverse index at the top":             {"\x1b[1;1Ha\x1bM", ""},
-		"full screen and back":                 {"$ ls\x1b[?1049hvim\x1b[5;5Htext\x1b[?1049l -la", "$ ls -la"},
-		"insert mode":                          {"$ ac\b\x1b[4hb\x1b[4l", "$ abc"},
-		"delete and insert":                    {"$ abcdef\r\x1b[2C\x1b[2P\x1b[1@X", "$ Xcdef"},
-		"erase to the end":                     {"$ abcdef\x1b[3D\x1b[K", "$ abc"},
-		"erase characters":                     {"$ abcdef\x1b[6D\x1b[2X", "$   cdef"},
-		"clear and redraw":                     {"junk\r\n$ ls\x1b[H\x1b[2J$ ls", "$ ls"},
-		"save and restore":                     {"$ ls\x1b7 hint\x1b8\x1b[K", "$ ls"},
-		"the end mark of zsh":                  {"done%" + strings.Repeat(" ", 19) + "\r \r\r\x1b[0m\x1b[J$ id", "$ id"},
-		"wide characters":                      {"$ 日本\b\b\x1b[K語", "$ 日語"},
-		"accents":                              {"$ echo déjà", "$ echo déjà"},
-		"tab":                                  {"a\tb", "a       b"},
-		"unknown sequence":                     {"\x1b[>4;1m\x1b=$ id\x1b(B", "$ id"},
+		"plain":                                 {"$ ls -la", "$ ls -la"},
+		"new line":                              {"done\r\n$ id", "$ id"},
+		"backspace":                             {"$ lx\b \bs", "$ ls"},
+		"rewritten":                             {"$ first\r\x1b[K$ second", "$ second"},
+		"colours and title":                     {"\x1b]0;title\x07\x1b[1;32mme\x1b[0m$ id", "me$ id"},
+		"title ended the other way":             {"\x1b]0;title\x1b\\$ id", "$ id"},
+		"wraps":                                 {"$ " + strings.Repeat("a", 18) + " \rbcd", "$ " + strings.Repeat("a", 18) + "bcd"},
+		"output after a line that got shorter":  {"$ " + strings.Repeat("a", 18) + " \rbcd\r\x1b[K\x1b[A\x1b[4C\x1b[K\r\ndone", "done"},
+		"the same with a tab first":             {"$ " + strings.Repeat("a", 18) + " \rbcd\r\x1b[K\x1b[A\x1b[4C\x1b[K\r\n\tdone", "done"},
+		"a full row and an empty one":           {"$ " + strings.Repeat("a", 18) + " \rbcd\r\x1b[Kx", "$ " + strings.Repeat("a", 18) + "x"},
+		"a wide character at the end":           {"$ " + strings.Repeat("a", 17) + "日b\b\b\b\x1b[K日c", "$ " + strings.Repeat("a", 17) + "日c"},
+		"output after a full row":               {"$ " + strings.Repeat("a", 18) + " \r\x1b[A\r\ndone", "done"},
+		"down after a full row":                 {"$ " + strings.Repeat("a", 18) + " \r\x1b[A\r\n\rmore", "$ " + strings.Repeat("a", 18) + "more"},
+		"marks off after a full row":            {"\x1b[?2004h$ " + strings.Repeat("a", 18) + " \r\x1b[A\r\n\x1b[?2004l\rdone", "done"},
+		"output after 19 of 20 columns":         {"$ " + strings.Repeat("a", 18) + " \rb\r\x1b[K\x1b[A\x1b[19C\x1b[K\r\ndone", "done"},
+		"zsh, the next row begins with a space": {"\x1b[?2004h$ " + strings.Repeat("a", 18) + "\r\r\n b", "$ " + strings.Repeat("a", 18) + " b"},
+		"zsh, output after a full row":          {"\x1b[?2004h$ " + strings.Repeat("a", 18) + "\x1b[?2004l\r\r\ndone", "done"},
+		"edit on the row above":                 {"$ " + strings.Repeat("a", 18) + " \rbcd\x1b[A\rX", "X " + strings.Repeat("a", 18) + "bcd"},
+		"down within the command":               {"$ " + strings.Repeat("a", 18) + " \rbcd\x1b[A\r\nX", "$ " + strings.Repeat("a", 18) + "Xcd"},
+		"a list below and back up":              {"$ ls f\r\nfile1 file2\r\nfile3\x1b[2A\r\x1b[6Cile", "$ ls file"},
+		"scroll region":                         {"\x1b[2;4r\x1b[2;1Ha\r\nb\r\nc\r\nd\x1b[2;1H", "b"},
+		"insert and delete rows":                {"\x1b[1;1Ha\r\nb\r\nc\x1b[2;1H\x1b[L\x1b[M", "b"},
+		"reverse index at the top":              {"\x1b[1;1Ha\x1bM", ""},
+		"full screen and back":                  {"$ ls\x1b[?1049hvim\x1b[5;5Htext\x1b[?1049l -la", "$ ls -la"},
+		"insert mode":                           {"$ ac\b\x1b[4hb\x1b[4l", "$ abc"},
+		"delete and insert":                     {"$ abcdef\r\x1b[2C\x1b[2P\x1b[1@X", "$ Xcdef"},
+		"erase to the end":                      {"$ abcdef\x1b[3D\x1b[K", "$ abc"},
+		"erase characters":                      {"$ abcdef\x1b[6D\x1b[2X", "$   cdef"},
+		"clear and redraw":                      {"junk\r\n$ ls\x1b[H\x1b[2J$ ls", "$ ls"},
+		"save and restore":                      {"$ ls\x1b7 hint\x1b8\x1b[K", "$ ls"},
+		"the end mark of zsh":                   {"done%" + strings.Repeat(" ", 19) + "\r \r\r\x1b[0m\x1b[J$ id", "$ id"},
+		"wide characters":                       {"$ 日本\b\b\x1b[K語", "$ 日語"},
+		"accents":                               {"$ echo déjà", "$ echo déjà"},
+		"tab":                                   {"a\tb", "a       b"},
+		"unknown sequence":                      {"\x1b[>4;1m\x1b=$ id\x1b(B", "$ id"},
 	} {
 		s := newScreen()
 		s.resize(20, 24)
@@ -122,5 +128,18 @@ func TestScreenKeepsALineThatIsBeingEdited(t *testing.T) {
 		if before, _ := s.typedAfter(prompt); before != line {
 			t.Errorf("%s: read %q", name, before)
 		}
+	}
+}
+
+// Old rows are dropped at some point, also in the middle of a line, and the cursor can go up to the first one that is left.
+func TestScreenDropsTheStartOfALine(t *testing.T) {
+	s := newScreen()
+	s.resize(20, 24)
+	s.write([]byte(strings.Repeat("a", 20*(2*scrollbackRows+40))))
+	s.write([]byte(strings.Repeat("\x1b[A", 30) + "\r\x1b[Kb"))
+	s.row, s.col = 0, 0
+	s.write([]byte("\x1b[Kc"))
+	if got := s.rowText(0, 0, 1); got != "c" {
+		t.Errorf("the first row has %q", got)
 	}
 }

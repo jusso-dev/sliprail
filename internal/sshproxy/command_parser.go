@@ -29,8 +29,6 @@ type ExtractedCommand struct {
 	checkOnly bool
 	// continues is set for a line of pasted text, because the next line can be a part of the same command.
 	continues bool
-	// begins is set for the first line of pasted text, which does not continue anything before it.
-	begins bool
 	// ran is set for a line that the shell has already run. It is too late to block it, so a rule only raises an alert.
 	ran bool
 	// early is set for a line that was typed before the host showed what it is for. The rules apply at once, but it is
@@ -526,6 +524,18 @@ func NewCommandParser() *CommandParser {
 	p.screen.beforeNewRow = func() {
 		p.breaks++
 		p.watchEarly(true)
+		if !p.isStillDrawn() {
+			p.confirm()
+		}
+	}
+	p.screen.stopsReading = func() {
+		s := p.screen
+		if p.unconfirmed != nil && s.col == 0 && s.row > 0 && s.cursorRow() > p.unconfirmed.prompt.row && isEmpty(s.rows[s.row]) {
+			// Bash has gone to the next row already. Look at the line as it was when the cursor left it.
+			row := s.row
+			s.row, s.col = row-1, len(s.rows[row-1].cells)
+			defer func() { s.row, s.col = row, 0 }()
+		}
 		p.confirm()
 	}
 	p.screen.beforeChange = func() { p.watchEarly(false) }
@@ -941,6 +951,64 @@ func (p *CommandParser) isFull() bool {
 // until someone presses Enter afterwards.
 func (p *CommandParser) pasting() bool { return p.collects && p.atShell(p.prompt) }
 
+// paneCollects reports whether the shell in a pane of tmux seems to collect pasted text. Tmux does not pass on that the shell asked
+// for it. But another shell shows each line before it gets the next one.
+func (p *CommandParser) paneCollects() bool {
+	if !p.paste || p.collects || !p.started || p.sensitive || p.state != keyPlain || !p.panes || !p.screen.fullScreen ||
+		!p.atShell(p.prompt) || strings.TrimSpace(p.line.String()) == "" || p.lineIsShown() {
+		return false
+	}
+	p.prompt.severalRows = true // in a narrow pane, a single line can need several rows
+	return !p.lineIsShown()
+}
+
+// lostPaste is the entry for pasted text in a pane of tmux, if the screen never showed what became of it.
+func (p *CommandParser) lostPaste() []ExtractedCommand {
+	typed := p.line.String()
+	if !p.prompt.severalRows || typed == "" {
+		return nil
+	}
+	var commands []ExtractedCommand
+	first, rest, _ := strings.Cut(typed, "\n")
+	if p.wasShown && p.line.exact { // the shell has shown that line at its prompt. What came after it can be the answer to a question.
+		commands = append(commands, ExtractedCommand{Command: strings.TrimSpace(first), prompt: p.prompt.before, ran: true})
+		if typed = strings.TrimSpace(rest); typed == "" {
+			return commands
+		}
+	}
+	return append(commands, ExtractedCommand{Command: hiddenInput, Redacted: true, exposed: true, hints: []string{typed}})
+}
+
+// openPaste is the entry for pasted text that is still on the screen as it was pasted. A shell that collects it has not run it, but
+// one that is late and runs each line at once shows the same while the first of them runs.
+func (p *CommandParser) openPaste() []ExtractedCommand {
+	if !p.prompt.severalRows || !slices.Contains(p.line.text, '\n') {
+		return nil
+	}
+	if !p.lineIsShown() {
+		return p.lostPaste()
+	}
+	first, rest, _ := strings.Cut(p.line.String(), "\n")
+	commands := []ExtractedCommand{{Command: strings.TrimSpace(first) + mayHaveRunNote, also: []string{first}, prompt: p.prompt.before, ran: true}}
+	if rest = strings.TrimSpace(rest); rest != "" {
+		commands = append(commands, ExtractedCommand{Command: unclearInput, Redacted: true, hints: []string{rest}})
+	}
+	return commands
+}
+
+// endPaste ends the line if the screen shows that the shell in a pane did not collect the pasted text, but ran it. What is typed from
+// now on can be the answer to a question.
+func (p *CommandParser) endPaste(r rune) {
+	if !p.prompt.severalRows || p.paste || !p.started || !p.line.exact || p.unsent || !p.lastOutput.After(p.lastKeys) || !isEnter(r) && time.Since(p.lastOutput) < echoQuiet {
+		return
+	}
+	if shown := p.shown(); shown.known && strings.HasPrefix(squeeze(p.line.String()), squeeze(shown.before)) {
+		return // the shell has it, or is still drawing it
+	}
+	p.startLine()
+	p.sensitive = isSensitivePromptLine(p.screen.cursorLine()) || p.asksBelowQuestion()
+}
+
 // pasteEnd is what the terminal sends after pasted text. Until then every key is text, whatever it is and however
 // slowly it arrives.
 const pasteEnd = "\x1b[201~"
@@ -962,13 +1030,19 @@ func (p *CommandParser) pastedKey(r rune) []ExtractedCommand {
 		return nil
 	}
 	line := strings.TrimSpace(string(p.line.text[min(p.pasted, len(p.line.text)):]))
-	begins := p.pasted == 0
+	c := ExtractedCommand{Command: line, checkOnly: true, continues: true} // the shell asked for a command, so it is not a secret
+	if p.pasted == 0 && p.prompt.known {
+		c.prompt = p.prompt.before // it says whether the text goes on with an earlier line
+	}
+	if p.prompt.severalRows { // in tmux, that is only a guess
+		c.Command, c.unread, c.also = unreadInput, true, []string{line}
+	}
 	p.line.text[len(p.line.text)-1] = '\n'
 	p.pasted = len(p.line.text)
 	if line == "" {
 		return nil
 	}
-	return []ExtractedCommand{{Command: line, checkOnly: true, continues: true, begins: begins}} // the shell asked for a command, so it is not a secret
+	return []ExtractedCommand{c}
 }
 
 // FeedInput processes keys on their way to the host and returns the commands that they enter.
@@ -1007,6 +1081,7 @@ func (p *CommandParser) Finish() []ExtractedCommand {
 	}
 	commands := append(p.waiting, p.whetherItRan()...)
 	p.waiting = nil
+	commands = append(commands, p.openPaste()...)
 	if was := p.mayHaveRun; was != nil {
 		p.mayHaveRun = nil
 		if was.stayed {
@@ -1029,9 +1104,13 @@ func isEnter(r rune) bool { return r == '\r' || r == '\n' }
 func (p *CommandParser) key(r rune) (commands []ExtractedCommand) {
 	commands, p.waiting = p.waiting, nil
 	p.findMixed()
+	p.endPaste(r)
 	if p.collects && !p.started {
 		p.beginLine()
 		p.pasted = 0
+	}
+	if isEnter(r) && p.paneCollects() {
+		p.collects, p.pasted, p.prompt.severalRows = true, 0, true
 	}
 	if p.pasting() && r != 0x03 {
 		if p.isFull() {
@@ -1061,7 +1140,9 @@ func (p *CommandParser) key(r rune) (commands []ExtractedCommand) {
 		p.loneEscape()
 	}
 	if p.started && p.mayHaveRun == nil && p.atAnotherPrompt() {
-		if p.wasShown && p.atShell(p.prompt) && p.prompts.knows(p.prompt.before) {
+		if p.prompt.severalRows {
+			p.startLine() // the shell has run the pasted lines
+		} else if p.wasShown && p.atShell(p.prompt) && p.prompts.knows(p.prompt.before) {
 			// The shell had shown this text, so it is still there, even if something has written over it.
 			p.prompt.known, p.prompt.onText = false, true
 		} else {
@@ -1250,7 +1331,7 @@ func (p *CommandParser) atAnotherPrompt() bool {
 		return false // only drawn again, perhaps with another time
 	}
 	if here.before == p.prompt.before { // a new window with the same prompt
-		return p.line.String() != "" && !p.wasShown
+		return p.line.String() != "" && (!p.wasShown || p.prompt.severalRows)
 	}
 	return true
 }
@@ -1358,7 +1439,9 @@ func (p *CommandParser) settle() []ExtractedCommand {
 		return nil
 	}
 	if p.goesOn(was) {
-		p.mayHaveRun = nil
+		if p.mayHaveRun = nil; p.onlySelects(was) && was.length > 0 && was.length <= len(p.line.text) {
+			p.line.remove(was.length-1, len(p.line.text)) // the key is not part of the line
+		}
 		return nil
 	}
 	c := was.unknown()
@@ -1377,7 +1460,7 @@ func (p *CommandParser) goesOn(was *pendingLine) bool {
 		return false
 	}
 	text, before := squeeze(p.shown().text), squeeze(was.text)
-	return p.lineIsShown() || before != "" && len(text) > len(before) && strings.HasPrefix(text, before)
+	return p.onlySelects(was) || p.lineIsShown() || before != "" && len(text) > len(before) && strings.HasPrefix(text, before)
 }
 
 // entry is the entry for a line that has run. If it was opened in an editor, the shell runs what was saved there, whatever that is.
@@ -1388,6 +1471,12 @@ func (was *pendingLine) entry() ExtractedCommand {
 		c.Command, c.unread = unreadInput, true
 	}
 	return c
+}
+
+// onlySelects reports whether a "v" was the key of zsh that selects text, and not the one of bash that opens an editor. The shell has
+// answered, still reads, and shows the same line.
+func (p *CommandParser) onlySelects(was *pendingLine) bool {
+	return was.edits && was.stayed && squeeze(p.shown().text) == squeeze(was.text)
 }
 
 // unknown is the entry for a line of which nobody can tell whether it ran.
@@ -1485,6 +1574,8 @@ func (p *CommandParser) plainKey(r rune) []ExtractedCommand {
 	case r == 0x16: // Ctrl-V
 		p.line.edited, p.literal = true, true
 	case r == 0x03: // Ctrl-C
+		p.waiting = append(p.waiting, p.openPaste()...)
+		p.prompt.severalRows = false
 		if was := p.mayHaveRun; was != nil {
 			if p.mayHaveRun = nil; !was.stayed {
 				commands = append(commands, was.unknown())
@@ -1737,6 +1828,12 @@ type enteredCommand struct {
 	logged string
 }
 
+// isStillDrawn reports whether the shell has not finished with the last line that was entered. If someone presses Enter quickly, a
+// shell can still be drawing the line, and it moves to its next row in the same way as Enter does.
+func (p *CommandParser) isStillDrawn() bool {
+	return p.unconfirmed != nil && p.screen.marks && p.screen.markRow == p.unconfirmed.prompt.row
+}
+
 // confirm compares the last line with what the log has. A shell finishes drawing the line before it goes to the next
 // row and runs it, so now the screen is right, however late it was when Enter was pressed. If the log is wrong, it
 // gets another entry. That is too late to block the command, but not for an alert.
@@ -1774,6 +1871,7 @@ func (p *CommandParser) confirm() {
 
 // startLine forgets the line, so that the next key starts another.
 func (p *CommandParser) startLine() {
+	p.waiting = append(p.waiting, p.lostPaste()...)
 	p.line.reset()
 	p.started, p.tentative, p.prompt, p.abandonedAt, p.pasted, p.wasShown = false, false, screenPos{}, -1, 0, false
 	p.ctrlX, p.escaped, p.recalls, p.mixed = false, false, false, mixedText{}
@@ -1815,7 +1913,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	}
 	sensitive, prompt, atShell, wasPasted := p.sensitive, p.prompt, p.atShell(p.prompt), p.pasted > 0
 	inEditor := p.screen.fullScreen && !atShell && !(p.panes && shown.atPrompt)
-	mayBeShell := inEditor && p.panes && len(squeeze(typed)) > 1 && p.screen.blankBelow(false) && strings.Contains(squeeze(shown.cursorLine), squeeze(typed))
+	mayBeShell := inEditor && p.panes && len(squeeze(typed)) > 1 && p.screen.blankBelow(false) && (shown.cursorLine == "" || strings.Contains(squeeze(shown.cursorLine), squeeze(typed)))
 	reacted := p.lastOutput.After(p.lineStarted)
 	isCommand := exact && isShown && typed != "" || !exact && atShell && shown.known && shown.text != ""
 	if isCommand && !sensitive && !prompt.onText && prompt.known && (!p.screen.fullScreen || atShell) {
@@ -1829,6 +1927,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	if atShell && !p.screen.fullScreen {
 		p.screen.pastes = false // the shell turns this off before it runs anything, unless the connection to it has broken off
 	}
+	p.prompt.severalRows = false                // the log gets an entry for it now
 	p.entered.fillsNext = recallsHistory(typed) // with histverify, the shell shows what it stands for first
 	if !sensitive && exact && isShown {
 		p.entered.command = typed
@@ -1870,6 +1969,9 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 			p.reported = true
 			return []ExtractedCommand{{Command: unreadInput, also: []string{typed}, unread: true}}
 		}
+		if mayBeShell { // the log has said it once, but the rules have to see every line
+			return []ExtractedCommand{{Command: unreadInput, hints: []string{typed}, unread: true, onlyIfFlagged: true}}
+		}
 		return nil
 	}
 	if atShell {
@@ -1883,8 +1985,11 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		var lines []ExtractedCommand
 		for _, line := range strings.Split(typed, "\n") {
 			if line = strings.TrimSpace(line); line != "" {
-				lines = append(lines, ExtractedCommand{Command: line, begins: len(lines) == 0})
+				lines = append(lines, ExtractedCommand{Command: line})
 			}
+		}
+		if len(lines) > 0 {
+			lines[0].prompt = at
 		}
 		return lines
 	case exact && isShown:
@@ -1897,7 +2002,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 			}
 			return one(shown.text+mismatchedNote, shown.text, typed)
 		}
-		if shown.known && squeeze(shown.text) == squeeze(typed) {
+		if shown.known && squeeze(shown.text) == squeeze(typed) && !prompt.severalRows {
 			typed = shown.text // only the spaces can differ, and the screen is right about those
 		}
 		if atShell && !strings.HasSuffix(strings.TrimSpace(prompt.before), ">") && recallsHistory(typed) { // only the shell knows which earlier command this stands for
@@ -1936,7 +2041,15 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		var lines []ExtractedCommand
 		for _, line := range strings.Split(shown.text, "\n") {
 			if line = strings.TrimSpace(line); line != "" {
-				lines = append(lines, ExtractedCommand{Command: line, begins: len(lines) == 0})
+				lines = append(lines, ExtractedCommand{Command: line})
+			}
+		}
+		if len(lines) > 0 {
+			lines[0].prompt = at
+			if last := &lines[len(lines)-1]; unsure { // in a pane, a row can end in the middle of a word
+				last.hints = append(aside, typed)
+			} else {
+				last.also, last.hints = []string{typed}, aside
 			}
 		}
 		return lines
@@ -1946,7 +2059,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		return []ExtractedCommand{{Command: shown.text, also: []string{typed}, hints: aside, prompt: at}}
 	case strings.Contains(shown.before, "\n"):
 		// Something else wrote to the screen while the line was typed, such as a job in the background.
-		if isInterrupted(squeeze(shown.text), squeeze(typed)) {
+		if !prompt.severalRows && isInterrupted(squeeze(shown.text), squeeze(typed)) {
 			return one(typed)
 		}
 		p.line.forget()

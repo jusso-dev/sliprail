@@ -207,12 +207,17 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load command rules: %w", err)
 	}
-	if c.begins || g.isNewCommand(c.prompt) {
-		g.unfinished, g.statement = "", ""
-	}
 	readings := c.also
 	if !c.Redacted && !c.unread {
 		readings = append([]string{c.Command}, c.also...)
+	}
+	if g.isNewCommand(c.prompt) {
+		if g.unfinished != "" { // the prompt for the rest of a command can be set to look like the usual one
+			for _, reading := range readings {
+				c.hints = append(slices.Clone(c.hints), g.unfinished+reading)
+			}
+		}
+		g.unfinished, g.statement = "", ""
 	}
 	var v verdict
 	consider := func(found verdict) {
@@ -239,7 +244,7 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	}
 	if c.checkOnly && !v.kill {
 		if c.continues {
-			g.remember(c.Command)
+			g.remember(readings[0])
 		}
 		return nil, nil
 	}

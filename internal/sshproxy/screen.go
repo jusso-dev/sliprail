@@ -15,6 +15,7 @@ import (
 // It handles text, cursor movement, and scrolling. It ignores colours.
 type screen struct {
 	beforeNewRow func() // called when the cursor leaves the last row of a line for a new one
+	stopsReading func() // called when the shell says that it has stopped reading a line
 	beforeChange func() // called before the cursor goes somewhere else, or part of the screen is wiped
 	cols, height int
 	rows         []screenRow // the last height rows are on the screen, and earlier ones have scrolled away
@@ -37,10 +38,14 @@ type screen struct {
 	clears  int  // how often the whole screen has been cleared
 	// pasteModes counts how often that has changed. A shell switches it on to read a command, and off to run it.
 	pasteModes int
-	markRow    int    // the row on which it was last switched on
-	readRow    int    // and off
-	bells      int    // how often the terminal has been asked to beep
-	partial    []byte // an unfinished character or control sequence
+	markRow    int // the row on which it was last switched on
+	readRow    int // and off
+
+	over    lineOver // whether the shell has finished with the line that the cursor was on
+	marks   bool     // the shell reads a line, as far as it has said
+	filled  bool     // the last character went to the last column, and the cursor has not left the row since
+	bells   int      // how often the terminal has been asked to beep
+	partial []byte   // an unfinished character or control sequence
 }
 
 type screenRow struct {
@@ -84,6 +89,11 @@ func (s *screen) reads() bool {
 	return s.pastes && !s.fullScreen && s.first+s.lineStart() <= s.markRow && s.markRow <= s.cursorRow()
 }
 
+// marked reports the same, but also after Enter, until the shell says that it has stopped.
+func (s *screen) marked() bool {
+	return s.marks && !s.fullScreen && s.first+s.lineStart() <= s.markRow && s.markRow <= s.cursorRow()
+}
+
 // cursorRow returns the number of the row that the cursor is on.
 func (s *screen) cursorRow() int { return s.first + s.row }
 
@@ -102,6 +112,8 @@ type screenPos struct {
 	right    []rune // what that was, or what follows after a gap
 	clear    bool   // there is nothing below it on the whole screen
 	clears   int
+
+	severalRows bool // pasted text in a pane of tmux, which can go on in the rows below
 }
 
 func (s *screen) cursor() screenPos {
@@ -248,7 +260,31 @@ func (s *screen) typedAfter(prompt screenPos) (before string, ok bool) {
 	if !ok {
 		return "", false
 	}
+	if s.fullScreen && prompt.severalRows {
+		return s.paneSpan(row, prompt), true
+	}
 	return s.span(row, prompt.col, s.row, s.cursorCol()), true
+}
+
+// paneSpan returns the text from a prompt to the cursor, if a line takes several rows in a pane of tmux.
+func (s *screen) paneSpan(row int, prompt screenPos) string {
+	var b strings.Builder
+	for from := prompt.col; row <= s.row; row, from = row+1, prompt.left {
+		cells := s.rows[row].cells
+		to, end := len(cells), s.cols
+		if at := slices.IndexFunc(cells[min(from, to):], func(cell rune) bool { return char(cell) == '│' }); at >= 0 {
+			to = from + at // another pane starts there
+			end = to
+		}
+		if row == s.row {
+			to = s.cursorCol()
+		}
+		text := strings.TrimRight(s.rowText(row, from, max(from, to)), " ")
+		if b.WriteString(text); row < s.row && (to < end || isBlank(cells[to-1])) { // a full row goes on in the next one
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
 }
 
 // rowOf finds the row of a prompt, looking up from the cursor. The text after it must reach col on the cursor's row.
@@ -268,7 +304,7 @@ func (s *screen) rowOf(prompt screenPos, col int) (found int, ok bool) {
 		shape = promptShape(prompt.before)
 	}
 	for row := s.row; row >= oldest; row-- {
-		if row < start && (s.fullScreen || !prompt.isShell) {
+		if row < start && (s.fullScreen && !prompt.severalRows || !prompt.isShell) {
 			break
 		}
 		if s.rows[row].wrapped && row != prompt.row-s.first {
@@ -315,6 +351,9 @@ type lineRest struct {
 func (s *screen) restFrom(row, col int, prompt screenPos, typed string, exact bool) (rest lineRest) {
 	var cells []rune
 	last := s.lineEnd()
+	for last > row && isEmpty(s.rows[last]) {
+		last-- // left over from a longer line
+	}
 	for r, from := row, col; r <= last; r, from = r+1, 0 {
 		to := len(s.rows[r].cells)
 		if r < last {
@@ -341,9 +380,12 @@ func (s *screen) restFrom(row, col int, prompt screenPos, typed string, exact bo
 		return removed
 	}
 	if s.fullScreen {
-		for i := least; i < end; i++ { // another pane can be on the same row
-			if char(cells[i]) == '│' || isBlank(cells[i]) && i+1 < end && isBlank(cells[i+1]) {
-				cut(i)
+		if border := slices.IndexFunc(cells[least:end], func(cell rune) bool { return char(cell) == '│' }); border >= 0 {
+			cut(least + border) // another pane is on the same row
+		}
+		for i := least; i < end; i++ {
+			if isBlank(cells[i]) && i+1 < end && isBlank(cells[i+1]) {
+				rest.old = cut(i) // or it is the rest of the command, so the rules have to see it
 				break
 			}
 		}
@@ -447,6 +489,10 @@ func char(cell rune) rune {
 
 func isBlank(cell rune) bool { return cell == 0 || char(cell) == ' ' }
 
+func isEmpty(row screenRow) bool {
+	return !slices.ContainsFunc(row.cells, func(cell rune) bool { return !isBlank(cell) })
+}
+
 func cellText(cells []rune) string {
 	var b strings.Builder
 	for _, cell := range cells {
@@ -511,13 +557,18 @@ func (s *screen) put(r rune) {
 		return
 	}
 	if s.wrapNext || s.col+width > s.cols {
+		full := s.cols
+		if !s.wrapNext { // a wide character leaves the last column free
+			full = s.col
+		}
 		s.down()
-		s.rows[s.row].wrapped, s.rows[s.row].width = true, s.cols
+		s.rows[s.row].wrapped, s.rows[s.row].width = true, full
 		s.col, s.wrapNext = 0, false
 	}
-	if s.rows[s.row].wrapped && !s.fullScreen {
+	if s.row > 0 && s.rows[s.row].wrapped && !s.fullScreen {
 		s.endOldLine()
 	}
+	s.over = 0
 	if s.insert {
 		s.insertCells(width)
 	}
@@ -535,6 +586,7 @@ func (s *screen) put(r rune) {
 		s.col = s.cols - 1
 		s.wrapNext = true
 	}
+	s.filled = s.wrapNext
 }
 
 // cells returns the cursor's row, made at least n cells long.
@@ -614,13 +666,24 @@ func (s *screen) control(c byte) {
 	case '\r':
 		s.changes()
 		s.col = 0
+		if s.over &= marksOff; s.over == 0 {
+			s.over = returnLast
+		}
 	case '\n', '\v', '\f':
 		if s.beforeNewRow != nil && !s.fullScreen && s.row == s.lineEnd() {
 			s.beforeNewRow()
 		}
+		marked := s.marked()
 		s.down()
+		if marked && s.filled { // zsh goes on in this way if the next row begins with a space
+			s.rows[s.row].wrapped, s.rows[s.row].width = true, s.cols
+		}
+		s.filled = false
+		if s.over == returnLast && !marked {
+			s.over = enterLast
+		}
 	case '\b':
-		s.col = max(0, s.col-1)
+		s.col, s.filled = max(0, s.col-1), false
 	case '\t':
 		s.col = min(s.col+8-s.col%8, s.cols-1)
 	default:
@@ -716,7 +779,10 @@ func (s *screen) csi(params string, final byte) {
 					if s.pastes = final == 'h'; s.pastes {
 						s.markRow = s.cursorRow()
 					} else {
-						s.readRow = s.cursorRow()
+						s.readRow, s.over = s.cursorRow(), marksOff
+					}
+					if s.marks = s.pastes; !s.marks && s.stopsReading != nil {
+						s.stopsReading()
 					}
 					s.pasteModes++
 				}
@@ -735,6 +801,7 @@ func (s *screen) csi(params string, final byte) {
 	given := number(first)
 	n := max(given, 1)
 	line := s.row - s.origin()
+	s.filled = s.filled && final == 'm'
 	if strings.IndexByte("ABEFGHJKLMPSTX`adefr", final) >= 0 {
 		s.changes()
 	}
@@ -884,24 +951,38 @@ func (s *screen) useFullScreen(on bool) {
 	s.row = max(s.row, s.origin())
 }
 
+// lineOver says what came since the last character. A shell that marks where it reads a line also says when it has stopped. Without
+// marks, Enter gives a return and a new line. When bash only moves the cursor down in a line, it sends another return after them.
+type lineOver int
+
+const (
+	returnLast lineOver = 1 << iota
+	enterLast
+	marksOff // the shell has said that it no longer reads the line
+)
+
 // endOldLine is called before text goes to the cursor's row. A shell clears the rows that a longer line had needed, as when someone
 // goes back in the history, and later the output of a shorter one starts there. That is not a part of the command. Only a full
 // row can go on in the next one.
 func (s *screen) endOldLine() {
-	for row := s.row; row > 0 && row < len(s.rows) && s.rows[row].wrapped; row++ {
-		if slices.ContainsFunc(s.rows[row].cells, func(cell rune) bool { return !isBlank(cell) }) {
-			return
-		}
-		above, width := s.rows[row-1].cells, s.rows[row].width
-		if row == s.row && len(above) >= width-1 && slices.ContainsFunc(above[max(0, width-2):], func(cell rune) bool { return cell != 0 }) {
-			return // a wide character can leave the last column free
-		}
+	above, width := s.rows[s.row-1].cells, s.rows[s.row].width
+	isFull := len(above) >= width && width > 0 && above[width-1] != 0
+	if !isEmpty(s.rows[s.row]) || isFull && s.over&(enterLast|marksOff) == 0 {
+		return
+	}
+	for row := s.row; row < len(s.rows) && s.rows[row].wrapped && isEmpty(s.rows[row]); row++ {
 		s.rows[row].wrapped = false
+	}
+	if s.beforeNewRow != nil {
+		row, col := s.row, s.col
+		s.row, s.col = row-1, min(len(above), s.cols-1)
+		s.beforeNewRow()
+		s.row, s.col = row, col
 	}
 }
 
 func (s *screen) eraseBelow() {
-	if row := &s.rows[s.row]; s.col == 0 && row.wrapped && !slices.ContainsFunc(row.cells, func(cell rune) bool { return !isBlank(cell) }) {
+	if row := &s.rows[s.row]; s.col == 0 && row.wrapped && isEmpty(*row) {
 		row.wrapped = false // zsh fills a row with spaces to get to a new one for its prompt
 	}
 	s.erase(s.col, s.cols)
