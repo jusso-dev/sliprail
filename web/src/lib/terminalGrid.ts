@@ -60,3 +60,20 @@ export function followCursor(term: Terminal, box: HTMLElement): void {
   if (top + 2 * line > box.scrollTop + box.clientHeight) box.scrollTop = top + 2 * line - box.clientHeight;
   else if (top < box.scrollTop) box.scrollTop = top - line;
 }
+
+/**
+ * Calls draw when the size of the box changes, until the returned function is called. It waits for the next frame, because draw can change
+ * the size of the box again, and browsers report that as an error when it happens at once.
+ */
+export function watchSize(box: HTMLElement, draw: () => void): () => void {
+  let frame = 0;
+  const watcher = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(draw);
+  });
+  watcher.observe(box);
+  return () => {
+    watcher.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}

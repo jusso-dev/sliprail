@@ -7,7 +7,7 @@ import { buildPlaybackDeepLink, extractCastMarkers, formatSeconds, parseAsciicas
 import { formatDateTime } from '../lib/time';
 import { buildSessionCommandsExportURL, formatDigestPreview } from '../lib/sessions';
 import { TERMINAL_FONT, TERMINAL_THEME } from '../lib/terminal';
-import { followCursor, parseGrid, showGrid, type Grid } from '../lib/terminalGrid';
+import { followCursor, parseGrid, showGrid, type Grid, watchSize } from '../lib/terminalGrid';
 import { parseGuacRecording, type GuacRecording } from '../lib/guacRecording';
 import type { PAMSession, SessionAccess, SessionCommand, SessionNote, User } from '../types';
 import { DesktopPlayer } from './DesktopPlayer';
@@ -223,8 +223,7 @@ export function PlaybackView({ sessionId, user, initialSeekSeconds, onBack }: Pl
     termRef.current = term;
 
     // The text follows the space that there is, also in full screen.
-    const watcher = new ResizeObserver(draw);
-    watcher.observe(el);
+    const stopWatching = watchSize(el, draw);
     const following = term.onRender(() => followCursor(term, el));
 
     // Jump directly to requested forensic command timestamp when opened from command search.
@@ -236,7 +235,7 @@ export function PlaybackView({ sessionId, user, initialSeekSeconds, onBack }: Pl
     setPlaying(startAt === 0);
 
     return () => {
-      watcher.disconnect();
+      stopWatching();
       drawingRef.current = false;
       nextRef.current = null;
       following.dispose();

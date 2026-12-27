@@ -348,7 +348,8 @@ test('no page breaks WCAG 2.2 AA', async () => {
     for (const v of violations) problems.push(`${address}: ${v.id}, ${v.help}: ${v.nodes[0].html.slice(0, 160)}`);
     await page.close();
   };
-  for (let i = 0; i < screens.length; i += 7) await Promise.all(screens.slice(i, i + 7).map((s) => check(...s)));
+  const atOnce = 4; // with more, a small computer needs longer for a page than the time limit
+  for (let i = 0; i < screens.length; i += atOnce) await Promise.all(screens.slice(i, i + atOnce).map((s) => check(...s)));
   await check('/api/v1/compliance/export?format=html&days=30');
   assert.deepEqual(problems, []);
 });

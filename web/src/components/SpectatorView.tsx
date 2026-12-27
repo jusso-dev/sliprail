@@ -11,7 +11,7 @@ import {
   TERMINAL_FONT,
   TERMINAL_THEME,
 } from '../lib/terminal';
-import { followCursor, showGrid, type Grid } from '../lib/terminalGrid';
+import { followCursor, showGrid, type Grid, watchSize } from '../lib/terminalGrid';
 import type { User } from '../types';
 import { useActionDialog } from './ActionDialog';
 import { TextSize } from './PlayerBar';
@@ -86,8 +86,7 @@ export function SpectatorView({ sessionId, user, onBack, onOpenPlayback }: Spect
     });
     term.open(el);
     termRef.current = term;
-    const watcher = new ResizeObserver(draw);
-    watcher.observe(el);
+    const stopWatching = watchSize(el, draw);
     const following = term.onRender(() => followCursor(term, el));
     // Text waits in a queue, so a new size must wait for it too.
     const resize = (cols?: number, rows?: number) => {
@@ -151,7 +150,7 @@ export function SpectatorView({ sessionId, user, onBack, onOpenPlayback }: Spect
     return () => {
       disposed = true;
       window.clearInterval(heartbeat);
-      watcher.disconnect();
+      stopWatching();
       following.dispose();
       ws.close();
       term.dispose();
