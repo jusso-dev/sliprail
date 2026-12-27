@@ -135,7 +135,7 @@ func (s *Service) RequireRoles(roles ...Role) func(http.Handler) http.Handler {
 						},
 					})
 				}
-				writeAuthJSONError(w, http.StatusForbidden, "insufficient privileges for this action")
+				writeAuthJSONError(w, http.StatusForbidden, "your role ("+string(user.Role)+") does not allow this")
 				return
 			}
 			next.ServeHTTP(w, r)

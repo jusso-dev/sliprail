@@ -89,7 +89,7 @@ func (g *Gateway) handleIssueBastionTicket(w http.ResponseWriter, r *http.Reques
 	bastionFP, bastionKey := g.bastionFingerprint, g.bastionPublicKey
 	g.bastionMu.Unlock()
 	if listenAddr == "" {
-		api.WriteError(w, http.StatusServiceUnavailable, "native SSH bastion proxy is not enabled (set SLIPRAIL_SSH_LISTEN_ADDR)")
+		api.WriteError(w, http.StatusServiceUnavailable, "this server does not accept SSH clients. Open the terminal in the console instead, or ask an administrator to set SLIPRAIL_SSH_LISTEN_ADDR")
 		return
 	}
 

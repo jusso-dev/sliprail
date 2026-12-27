@@ -73,6 +73,9 @@ func runVerifyBundle(args []string) int {
 		defer vault.ZeroBytes(hmacKey)
 	}
 
+	if !*asJSON && !canOpen(*filePath) {
+		return 1
+	}
 	res := VerifyEvidenceBundleFile(*filePath, hmacKey)
 	if path := strings.TrimSpace(*recording); path != "" {
 		if err := checkSeparateRecording(path, res.recordingSHA256); err != nil {

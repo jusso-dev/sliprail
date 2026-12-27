@@ -67,6 +67,9 @@ func runVerifyArchive(args []string) int {
 		defer vault.ZeroBytes(hmacKey)
 	}
 
+	if !*asJSON && !canOpen(*filePath) {
+		return 1
+	}
 	res := VerifyAuditArchiveFile(*filePath, hmacKey)
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -395,4 +398,16 @@ func parseJSONLEventsSlice(raw []byte) ([]audit.Event, error) {
 		out = append(out, ev)
 	}
 	return out, scanner.Err()
+}
+
+// canOpen reports whether there is a file to check. A spelling mistake must not read as if someone had changed the evidence.
+func canOpen(path string) bool {
+	info, err := os.Stat(path)
+	if err == nil && info.IsDir() {
+		err = fmt.Errorf("%s is a folder", path)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nothing was checked: %v\n", err)
+	}
+	return err == nil
 }
