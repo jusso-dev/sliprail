@@ -24,6 +24,10 @@ When a session ends, its recording is sealed. Its SHA-256 goes into the audit lo
 
 Sliprail disconnects the target first, then tells the operator why. Start long jobs so that they survive this, for example with `tmux` or `systemd-run`.
 
+### If a session does not start
+
+The person reads what is wrong and whom to ask, for example that the target did not accept the stored credential. The **Audit log** has the event `session.failed` for it, with the error of the target itself. If the recording cannot begin, the session does not start either, and the event has high severity.
+
 ### When a target changes
 
 People approve access to a certain system. If an administrator then changes the target's type, host, port, credential, namespace, or group, moves it to a stricter tier or to production, asks for more approvals, or allows more, such as copying files, Sliprail ends the access that was already approved, with any open session. Waiting requests stay, but have to be approved again from the start. The person who asked gets an email if [email is set up](deployment.md#tell-approvers-about-requests).
