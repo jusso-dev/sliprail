@@ -1,5 +1,5 @@
 [Unit]
-Description=Sliprail Sovereign Just-in-Time PAM Control Plane
+Description=Sliprail privileged access manager
 Documentation=https://github.com/jusso-dev/sliprail
 After=network-online.target
 Wants=network-online.target
@@ -17,7 +17,7 @@ RestartSec=5s
 TimeoutStopSec=45s
 KillSignal=SIGTERM
 
-# Sovereign host sandboxing and least-privilege filesystem restrictions.
+# Sliprail can write only to its own folder, and has no rights that it does not need.
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict

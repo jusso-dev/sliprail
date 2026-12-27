@@ -103,7 +103,7 @@ as() { # as <person> <arguments of sliprail cli>
   local home
   home=$TLS/$1; shift
   mkdir -p "$home"
-  HOME=$home /usr/local/bin/sliprail cli "$@"
+  HOME=$home XDG_CONFIG_HOME=$home /usr/local/bin/sliprail cli "$@"
 }
 for person in olga adam; do as $person login --server "$URL" --email $person@example.com.au; done
 as olga request --target syd-app-01 --duration 15 --reason "Look at the disk"

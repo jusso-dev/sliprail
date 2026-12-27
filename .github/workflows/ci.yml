@@ -8,6 +8,11 @@ on:
       - "feat/**"
   pull_request:
 
+# A newer commit on a branch replaces the run of the one before it. On main, every commit is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   backend-and-web:
     runs-on: ubuntu-latest
