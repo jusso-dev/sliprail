@@ -83,3 +83,30 @@ jobs:
         run: |
           cp .env.example .env
           ./scripts/e2e-compose-smoke.sh
+
+  # The commands of the deployment and operations guides, on a real Linux server with systemd and nginx.
+  linux-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: make build
+
+      - name: Install it, use it, back it up, and restore it
+        run: ./scripts/e2e-linux-install.sh
