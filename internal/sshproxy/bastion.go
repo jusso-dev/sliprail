@@ -1171,8 +1171,10 @@ func (g *Gateway) proxyBastionSessionChannel(
 		for {
 			n, readErr := src.Read(buf)
 			if n > 0 {
-				lastOutput.Store(time.Now().UnixNano())
 				chunk := append([]byte(nil), buf[:n]...)
+				if !isEchoOfCtrlD(chunk) {
+					lastOutput.Store(time.Now().UnixNano())
+				}
 				if recErr := recorder.WriteOutput(chunk); recErr != nil {
 					recordingStopped(recErr)
 					return

@@ -77,3 +77,21 @@ func TestShortLastLineRunsOnce(t *testing.T) {
 		}
 	}
 }
+
+// The computer is slow, so the shell comes long after the whole script. The last line has no line break and must still run once.
+func TestLastLineRunsWhenTheShellIsSlow(t *testing.T) {
+	for _, shell := range []string{"bash --noprofile --norc -i", "zsh -f -i", "dash -i"} {
+		for _, before := range []string{"", "true\n", "true\necho b\n"} {
+			t.Run(fmt.Sprintf("%s, %q", shell[:4], before), func(t *testing.T) {
+				t.Parallel()
+				file := filepath.Join(t.TempDir(), "out")
+				host, port := startShellHost(t, "sh", "-c", "stty cols 120 rows 34; sleep 7; exec "+shell)
+				n := newNativeSSH(t, host, port, func(cfg *config.Config, _ *pam.TargetInput) { cfg.SSHIdleTimeout = 15 * time.Second })
+				out, _ := n.pipeInto(before + "echo x >> " + file)
+				if raw, _ := os.ReadFile(file); string(raw) != "x\n" {
+					t.Errorf("it ran %d times:\n%s", strings.Count(string(raw), "x"), out)
+				}
+			})
+		}
+	}
+}
