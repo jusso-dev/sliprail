@@ -6,7 +6,7 @@ import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './browser.mjs';
 
 const { SLIPRAIL_URL: url, SLIPRAIL_ADMIN, SLIPRAIL_ADMIN_PASSWORD, RDP_HOST, RDP_USER, RDP_PASSWORD, RDP_COLOUR, RDP_TYPED_FILE } = process.env;
 const [RDP_PORT, RDP_UNTRUSTED_PORT] = [Number(process.env.RDP_PORT), Number(process.env.RDP_UNTRUSTED_PORT)];
@@ -97,7 +97,7 @@ async function waitForDesktop(page, name) {
 }
 
 before(async () => {
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
+  browser = await launchBrowser();
   admin = await signIn(SLIPRAIL_ADMIN, SLIPRAIL_ADMIN_PASSWORD);
   for (const [name, role] of [['rosa', 'operator'], ['ravi', 'approver']]) {
     await post(admin, 'users', { display_name: name, email: `${name}@example.com.au`, role, password });

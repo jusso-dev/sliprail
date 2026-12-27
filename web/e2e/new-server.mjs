@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './browser.mjs';
 import { freePort, startServer } from './server.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -40,7 +40,7 @@ before(async () => {
     cwd: dir,
     env: { PATH: process.env.PATH, SLIPRAIL_BASE_URL: url, SLIPRAIL_DB_PATH: path.join(dir, 'sliprail.db'), SLIPRAIL_RECORDINGS_DIR: path.join(dir, 'recordings'), SLIPRAIL_RECOVERY_PASSWORD: password, ...env },
   });
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
+  browser = await launchBrowser();
 });
 
 after(async () => {

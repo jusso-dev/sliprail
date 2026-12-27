@@ -1203,7 +1203,7 @@ export function TargetsView({ user, targets, credentials, sessions, ticketPatter
                     <div className="field-label">
                       Allowed times (optional). Emergency access ignores them.
                     </div>
-                    <div className="grid sm:grid-cols-4 gap-2">
+                    <div className="grid sm:grid-cols-[minmax(0,5fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,5fr)] gap-2">
                       <div>
                         <label htmlFor="target-field-17" className="mb-1 block text-xs text-slate-600">Days</label>
                         <select id="target-field-17"

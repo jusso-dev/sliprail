@@ -19,6 +19,8 @@ Remote desktops need more, because guacd draws them. In a test with 20 desktops 
 
 **How much disk space.** The recording of an SSH session is about one and a half times the size of the text that was on the screen, and 64 MB at most. Remote desktop recordings can be much larger: a desktop that changed all the time wrote about 100 MB a minute, and one that hardly changed almost nothing. [Run Sliprail](operations.md) says how to delete old recordings.
 
+The console works in current versions of Chrome, Edge, Firefox, and Safari.
+
 Open port 443 to the people who will use Sliprail. Open port 22222 as well if they will use their own SSH client. The Sliprail server needs to reach each target.
 
 ## 1. Create two keys

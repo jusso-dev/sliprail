@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './browser.mjs';
 import { startFakeGuacd } from './fake-guacd.mjs';
 import { freePort, startServer } from './server.mjs';
 
@@ -31,7 +31,7 @@ before(async () => {
     SLIPRAIL_SSH_LISTEN_ADDR: `127.0.0.1:${native}`,
     SLIPRAIL_GUACD_ADDR: `127.0.0.1:${desktop}`,
   });
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'chrome' });
+  browser = await launchBrowser();
 });
 
 after(async () => {
@@ -90,7 +90,10 @@ const sessionFor = async (page, status) => {
 
 test('request, approve, connect, and leave', async () => {
   const { alice } = await openTerminal('Rotate the host keys');
-  await alice.keyboard.type('whoamx\bi\n');
+  await alice.keyboard.type('whoamx');
+  await alice.keyboard.press('Backspace');
+  await alice.keyboard.type('i');
+  await alice.keyboard.press('Enter');
   await alice.getByText('opsadmin', { exact: true }).or(alice.locator('.xterm-rows > div', { hasText: /^opsadmin\s*$/ })).first().waitFor();
   await alice.setViewportSize({ width: 1500, height: 1000 }); // the recording must follow the new size
   await alice.getByRole('button', { name: 'Overview' }).click();

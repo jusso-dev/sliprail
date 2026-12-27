@@ -64,7 +64,7 @@ SLIPRAIL_DEMO_MODE=true ./bin/sliprail serve --embedded-demo-sshd
 ```sh
 make vet test-go                          # server, including real SSH and kubectl tests
 cd web && pnpm typecheck && pnpm test     # web console
-make test-browser                         # the console in Chrome, with automatic WCAG 2.2 AA checks
+make test-browser                         # the console in Chrome (or BROWSER=firefox or webkit), with automatic WCAG 2.2 AA checks
 ./scripts/e2e-compose-smoke.sh            # full stack in Docker
 ```
 

@@ -59,6 +59,13 @@ jobs:
         working-directory: web
         run: pnpm test:browser
 
+      - name: The same in Firefox and in WebKit, the engine of Safari
+        working-directory: web
+        run: |
+          pnpm exec playwright-core install --with-deps firefox webkit
+          BROWSER=firefox pnpm test:browser
+          BROWSER=webkit pnpm test:browser
+
   ssh-sessions:
     runs-on: ubuntu-latest
     strategy:
