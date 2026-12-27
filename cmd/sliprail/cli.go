@@ -1765,12 +1765,23 @@ func runCLICommands(args []string, streams cliIO) int {
 	return 0
 }
 
+// formatFor returns the format that someone asked for, or the one that the name of the file ends in, or the first of the known ones.
+func formatFor(format, file string, known ...string) string {
+	if format = strings.ToLower(strings.TrimSpace(format)); format != "" {
+		return format
+	}
+	if ending := strings.ToLower(strings.TrimPrefix(filepath.Ext(strings.TrimSpace(file)), ".")); slices.Contains(known, ending) {
+		return ending
+	}
+	return known[0]
+}
+
 func runCLICompliance(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli compliance", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
 	sessionFile := fs.String("session-file", "", "Session file path")
 	days := fs.Int("days", 30, "Reporting window in days (1..365)")
-	format := fs.String("format", "summary", "Output format: summary, json, html, or csv")
+	format := fs.String("format", "", "Output format: summary, json, html, or csv (default: what the name of --out ends in, or summary)")
 	framework := fs.String("framework", "", "essential-eight or asd-essentials (default: the one in the server's settings)")
 	outPath := fs.String("out", "", "Optional output file path (mode 0600)")
 	jsonOut := fs.Bool("json", false, "Shorthand for --format json")
@@ -1785,7 +1796,7 @@ func runCLICompliance(args []string, streams cliIO) int {
 		fmt.Fprintln(streams.Err, "--days must be between 1 and 365")
 		return 2
 	}
-	fmtMode := strings.ToLower(strings.TrimSpace(*format))
+	fmtMode := formatFor(*format, *outPath, "summary", "json", "html", "csv")
 	if *jsonOut {
 		fmtMode = "json"
 	}
@@ -1834,12 +1845,17 @@ func runCLICompliance(args []string, streams cliIO) int {
 	fmt.Fprintf(&buf, "%s: %s\n%s\n", pack.Framework.Subject, pack.Result, pack.ResultSummary)
 	fmt.Fprintln(&buf, pack.Source)
 	fmt.Fprintf(&buf, "Note: %s %s\n", pack.Framework.NoticeTitle, pack.Framework.Notice)
-	fmt.Fprintf(&buf, "Audit Chain: valid=%t | events=%d | hmac=%t\n",
-		pack.AuditIntegrity.Valid, pack.AuditIntegrity.TotalEvents, pack.AuditIntegrity.HMACChecked)
-	fmt.Fprintf(&buf, "Activity: targets=%d | requests=%d | break_glass=%d (unreviewed=%d) | sessions=%d (recorded=%d, flagged_cmds=%d)\n\n",
-		pack.Summary.TotalTargets, pack.Summary.RequestsInWindow, pack.Summary.BreakGlassRequests,
-		pack.Summary.BreakGlassUnreviewed, pack.Summary.SessionsInWindow, pack.Summary.RecordedSessions,
-		pack.Summary.FlaggedCommands)
+	intact, signed := "intact", "signed"
+	if !pack.AuditIntegrity.Valid {
+		intact = "NOT INTACT"
+	}
+	if !pack.AuditIntegrity.HMACChecked {
+		signed = "not signed"
+	}
+	fmt.Fprintf(&buf, "Audit log: %s, %s, %s\n", intact, count(pack.AuditIntegrity.TotalEvents, "event"), signed)
+	fmt.Fprintf(&buf, "Activity: %s, %s, %s of emergency access (%d not reviewed), %s (%d recorded), %s with an alert\n\n",
+		count(pack.Summary.TotalTargets, "target"), count(pack.Summary.RequestsInWindow, "request"), count(pack.Summary.BreakGlassRequests, "use"),
+		pack.Summary.BreakGlassUnreviewed, count(pack.Summary.SessionsInWindow, "session"), pack.Summary.RecordedSessions, count(pack.Summary.FlaggedCommands, "command"))
 
 	tw := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "CONTROL\tLEVEL\tREFERENCE\tSTATUS\tREQUIREMENT")
@@ -1851,7 +1867,7 @@ func runCLICompliance(args []string, streams cliIO) int {
 	_ = tw.Flush()
 
 	if len(pack.Gaps) > 0 {
-		fmt.Fprintln(&buf, "\nOpen Remediation Gaps:")
+		fmt.Fprintln(&buf, "\nStill open:")
 		for _, g := range pack.Gaps {
 			fmt.Fprintf(&buf, "  - %s\n", g)
 		}
@@ -2455,7 +2471,7 @@ func runCLITargetMaintenance(args []string, streams cliIO) int {
 func runCLIAuditExport(args []string, streams cliIO) int {
 	fs := flag.NewFlagSet("cli audit-export", flag.ContinueOnError)
 	fs.SetOutput(streams.Err)
-	format := fs.String("format", "jsonl", "Export format: jsonl, cef (Sentinel/Wedgetail), or csv")
+	format := fs.String("format", "", "Export format: jsonl, cef (Sentinel/Wedgetail), or csv (default: what the name of --out ends in, or jsonl)")
 	action := fs.String("action", "", "Filter by audit action")
 	severity := fs.String("severity", "", "Filter by severity (info|low|medium|high|critical)")
 	outcome := fs.String("outcome", "", "Filter by outcome (success|denied|refused|failed)")
@@ -2478,7 +2494,7 @@ func runCLIAuditExport(args []string, streams cliIO) int {
 		fmt.Fprintf(streams.Err, "audit-export error: --offset must be >= 0\n")
 		return 2
 	}
-	fmtVal := strings.ToLower(strings.TrimSpace(*format))
+	fmtVal := formatFor(*format, *outPath, "jsonl", "cef", "csv")
 	if fmtVal != "jsonl" && fmtVal != "cef" && fmtVal != "csv" {
 		fmt.Fprintf(streams.Err, "audit-export error: unsupported --format %q (expected jsonl, cef, or csv)\n", *format)
 		return 2

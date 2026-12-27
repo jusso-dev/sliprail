@@ -105,6 +105,8 @@ sliprail cli requests-export --out requests.csv
 sliprail cli sessions-export --out sessions.csv
 ```
 
+`compliance` and `audit-export` take the format from the name of the file if you leave out `--format`. A name such as `evidence.html`, `evidence.csv` or `audit.cef` is enough.
+
 ## Check evidence offline
 
 These need no running server, so an auditor can use them independently. Set `SLIPRAIL_AUDIT_HMAC_KEY` if the ledger is signed.
