@@ -29,11 +29,12 @@ func shellWith(t *testing.T, shell string, files map[string]string) *realShell {
 // Someone pastes a command and the password for it, and the command is slow to ask. A shell with a line editor has turned off the echo
 // of the terminal while the keys arrive, so the password is not on the screen, and not in the recording. If it is sent only later, it is.
 func TestPastedPasswordStaysOffTheScreen(t *testing.T) {
-	for _, shell := range []string{"zsh", "linux"} {
+	for _, shell := range []string{"zsh", "linux", "bash", "ash"} {
 		t.Run(shell, func(t *testing.T) {
 			t.Parallel()
 			r := shellWith(t, shell, map[string]string{"ask": "sleep 1.2; read -s -p 'Password: ' x; echo; echo got ${#x}"})
-			rowsPlay(r, "echo hi\r", "PROMPT", "bash ask\rhunter2\r")
+			run := map[bool]string{true: "sh ask", false: "bash ask"}[shell == "ash"]
+			rowsPlay(r, "echo hi\r", "PROMPT", run+"\rhunter2\r")
 			r.waitFor("got 7", 1)
 			r.waitForPrompt()
 			log := earlyShell(t, r)
