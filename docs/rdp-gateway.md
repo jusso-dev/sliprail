@@ -101,9 +101,12 @@ guacenc -s 1280x800 sliprail-session-<id>.guac
 | "Sliprail could not reach guacd" | guacd is running, and `SLIPRAIL_GUACD_ADDR` is right |
 | "guacd refused the connection" | guacd has RDP support. With a package, that can be a second one, such as `libguac-client-rdp0`. |
 | "This session could not be recorded, so it was not started" | The shared folder in step 1, and that guacd has it at the same path |
-| The session opens, then ends at once | The host's certificate in step 4, the password, and whether guacd can reach the host on port 3389. guacd's own log has the detail. |
+| "The certificate of the server is not trusted" | Step 4, and that the target's host is a name in the certificate |
+| "The server did not accept the username or the password" | The credential, and its Active Directory domain |
+| "The server did not accept the connection", "did not answer" or "was not found" | The target's host and port, and that guacd can reach them. A firewall can let Sliprail through but not guacd. |
+| The desktop no longer moves | The host may have stopped. guacd 1.6.0 does not always notice. End the session, then open the desktop again. |
 
-For a session that did not start, the audit log has more detail under `session.failed`.
+The audit log has more detail under `session.failed`, with the error from guacd in its own words. `docker logs guacd` has the rest.
 
 ## Use a gateway of your own
 

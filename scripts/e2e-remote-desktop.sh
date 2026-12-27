@@ -37,7 +37,8 @@ PASSWORD="Desk-$RANDOM-$RANDOM"
 winpr-hash3 -u ops -p "$PASSWORD" -f sam >"$WORK/sam"
 openssl req -newkey rsa:2048 -nodes -subj "/CN=$HOST" -keyout "$WORK/key" -out "$WORK/csr" 2>/dev/null
 openssl x509 -req -days 2 -in "$WORK/csr" -CA "$TLS/ca.crt" -CAkey "$TLS/ca.key" -CAcreateserial -extfile <(echo "subjectAltName=DNS:$HOST") -out "$WORK/crt" 2>/dev/null
-Xvfb :7 -screen 0 1024x768x24 >"$WORK/xvfb.log" 2>&1 &
+# Without -noreset the colour goes when xsetroot, the first program on the screen, ends.
+Xvfb :7 -screen 0 1024x768x24 -noreset >"$WORK/xvfb.log" 2>&1 &
 sleep 2
 export DISPLAY=:7
 xsetroot -solid '#0050c8'

@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 
 const { SLIPRAIL_URL: url, SLIPRAIL_ADMIN, SLIPRAIL_ADMIN_PASSWORD, RDP_HOST, RDP_USER, RDP_PASSWORD, RDP_COLOUR, RDP_TYPED_FILE } = process.env;
 const [RDP_PORT, RDP_UNTRUSTED_PORT] = [Number(process.env.RDP_PORT), Number(process.env.RDP_UNTRUSTED_PORT)];
+const RDP_UNTRUSTED_HOST = process.env.RDP_UNTRUSTED_HOST ?? RDP_HOST;
 const COLOUR = RDP_COLOUR.split(',').map(Number); // of the empty desktop
 const shots = process.env.SCREENSHOT_DIR ?? tmpdir();
 const password = randomBytes(12).toString('hex');
@@ -46,10 +47,10 @@ async function post(page, route, data) {
 const get = async (page, route) => (await page.context().request.get(`${url}/api/v1/${route}`)).json();
 
 /** Adds a target with its own credential, asks for access as an operator, approves it as an approver, and opens the desktop in the console. */
-async function openDesktop(name, { port = RDP_PORT, secret = RDP_PASSWORD } = {}) {
-  const { credential } = await post(admin, 'credentials', { name, provider: 'local', kind: 'rdp_password', username: RDP_USER, password: secret, allowed_hosts: RDP_HOST });
+async function openDesktop(name, { host = RDP_HOST, port = RDP_PORT, secret = RDP_PASSWORD } = {}) {
+  const { credential } = await post(admin, 'credentials', { name, provider: 'local', kind: 'rdp_password', username: RDP_USER, password: secret, allowed_hosts: host });
   const { target } = await post(admin, 'targets', {
-    name, protocol: 'rdp', environment: 'production', hostname: RDP_HOST, port, eam_tier: 1, credential_id: credential.id,
+    name, protocol: 'rdp', environment: 'production', hostname: host, port, eam_tier: 1, credential_id: credential.id,
     require_approval: true, approvals_required: 1, require_ticket: false,
   });
   const { request } = await post(operator, 'requests', { target_id: target.id, duration_minutes: 15, reason: `Use ${name}` });
@@ -134,22 +135,22 @@ test('an administrator can end an open desktop at once', async () => {
   await until('it is marked as ended', async () => (await sessionOf(target)).status === 'killed');
 });
 
-for (const [name, options] of [
-  ['a wrong password', { secret: 'not-the-password' }],
-  ['a certificate that nobody vouches for', { port: RDP_UNTRUSTED_PORT }],
+for (const [name, options, says] of [
+  ['password', { secret: 'not-the-password' }, 'The server did not accept the username or the password.'],
+  ['certificate', { host: RDP_UNTRUSTED_HOST, port: RDP_UNTRUSTED_PORT }, 'The certificate of the server is not trusted, so the desktop was not opened.'],
+  ['port', { port: 3999 }, 'The server did not accept the connection.'],
 ]) {
-  test(`${name} is refused`, async () => {
-    const target = await openDesktop(`refused-${options.port ?? 'password'}`, options);
-    await until('the session ends', async () => {
-      const session = await sessionOf(target);
-      return session && session.status !== 'active';
-    }, 40);
+  test(`the wrong ${name} is refused, and the person reads why`, async () => {
+    const target = await openDesktop(`wrong-${name}`, options);
+    await operator.getByText(says).first().waitFor({ timeout: 30_000 });
     assert.ok(!(await showsDesktop(operator)), 'the desktop is shown');
-    await wait(1000);
-    const file = `real-desktop-${options.port ? 'certificate' : 'password'}.png`;
-    await operator.screenshot({ path: path.join(shots, file) });
-    const text = await operator.locator('body').innerText();
-    console.log(`${name}, what the person sees: ${text.split('\n').filter((line) => /desktop|sign|certif|guacd|session|connect/i.test(line)).slice(0, 12).join(' | ')}`);
+    await operator.screenshot({ path: path.join(shots, `real-desktop-wrong-${name}.png`) });
+    const session = await until('the session ends', async () => {
+      const found = await sessionOf(target);
+      return found && found.status !== 'active' && found;
+    }, 5);
+    assert.equal(session.status, 'failed');
+    assert.ok(session.termination_reason.startsWith(says), session.termination_reason);
   });
 }
 

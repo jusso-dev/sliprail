@@ -434,6 +434,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 		finalStatus = pam.SessionEnded
 		termBy      string
 		termReason  string
+		guacdError  []string // as guacd sent it
 	)
 
 	sendWS := func(instruction string) error {
@@ -637,6 +638,18 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
+			if len(instr) > 0 && instr[0] == "error" { // guacd would keep the connection open
+				reason, failed := explainGuacdError(instr)
+				termMu.Lock()
+				guacdError = instr[1:]
+				termMu.Unlock()
+				if failed {
+					terminate(pam.SessionFailed, "system:guacd", reason)
+				} else {
+					terminate(pam.SessionEnded, "system:guacd", reason)
+				}
+				return
+			}
 			if target.EAMTier == 0 && len(instr) > 0 && isTier0BlockedGuacOpcode(instr[0]) {
 				recordClipboardBlocked("outbound", instr[0])
 				continue
@@ -696,6 +709,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 	status := finalStatus
 	by := termBy
 	reason := termReason
+	fromGuacd := guacdError
 	termMu.Unlock()
 
 	recPath := ""
@@ -723,14 +737,28 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.pam.FinalizeSession(context.Background(), sessionID, status, recPath, recSHA, recBytes, 0, by, reason)
-	endAction := "session.ended"
-	if status == pam.SessionExpired {
+	endAction, outcome, severity := "session.ended", "success", ""
+	switch status {
+	case pam.SessionExpired:
 		endAction = "session.expired"
+	case pam.SessionFailed:
+		endAction, outcome, severity = "session.failed", "failed", "medium"
+	}
+	details := map[string]any{
+		"protocol":         "rdp",
+		"status":           string(status),
+		"terminated_by":    by,
+		"recording_sha256": recSHA,
+		"recording_bytes":  recBytes,
+	}
+	if len(fromGuacd) > 0 {
+		details["error"] = strings.Join(fromGuacd, " ")
 	}
 	if s.audit != nil {
 		_, _ = s.audit.Record(context.Background(), audit.Entry{
 			Action:     endAction,
-			Outcome:    "success",
+			Outcome:    outcome,
+			Severity:   severity,
 			ActorID:    user.ID,
 			ActorEmail: user.Email,
 			ActorRole:  string(user.Role),
@@ -740,13 +768,7 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 			GrantID:    grant.ID,
 			ClientIP:   clientIP,
 			Reason:     reason,
-			Details: map[string]any{
-				"protocol":         "rdp",
-				"status":           string(status),
-				"terminated_by":    by,
-				"recording_sha256": recSHA,
-				"recording_bytes":  recBytes,
-			},
+			Details:    details,
 		})
 		if recPath != "" && recSHA != "" {
 			_, _ = s.audit.Record(context.Background(), audit.Entry{
