@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jusso-dev/sliprail/internal/audit"
@@ -245,7 +246,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusForbidden
 		}
 		if s.Audit != nil { // anyone can call this, with an answer that no identity provider gave
-			s.Audit.RecordOften(r.Context(), "address "+auth.AddressKey(auth.ClientIP(r)), "errors", err.Error(), audit.Entry{
+			s.Audit.RecordOften(r.Context(), "address "+auth.NetworkKey(auth.ClientIP(r)), "errors", err.Error(), audit.Entry{
 				Action:   action,
 				Outcome:  "denied",
 				Severity: severity,
@@ -283,11 +284,30 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // logWithoutAdministrator writes to the server log as long as nobody is an administrator. The same is in the audit log, but nobody
-// can open that yet.
+// can open that yet. Anyone can cause these lines, so there are only a few in a minute, and each stays one line.
 func (s *Server) logWithoutAdministrator(ctx context.Context, format string, args ...any) {
-	if has, err := s.Auth.HasAdministrator(ctx); err == nil && !has {
-		log.Printf("there is no administrator yet: "+format, args...)
+	if has, err := s.Auth.HasAdministrator(ctx); err != nil || has {
+		return
 	}
+	const most = 5
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if time.Since(s.setupSince) > time.Minute {
+		if s.setupLines > most {
+			log.Printf("there is no administrator yet: %d more problems like the last ones", s.setupLines-most)
+		}
+		s.setupSince, s.setupLines = time.Now(), 0
+	}
+	if s.setupLines++; s.setupLines > most {
+		return
+	}
+	text := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, fmt.Sprintf(format, args...))
+	log.Print("there is no administrator yet: " + strings.ToValidUTF8(text[:min(len(text), 2000)], ""))
 }
 
 // signInFailed sends a person in a browser back to the sign-in page, which explains the problem in its own words. Any

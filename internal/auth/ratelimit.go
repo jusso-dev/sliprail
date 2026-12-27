@@ -191,3 +191,13 @@ func AddressKey(address string) string {
 	}
 	return netip.PrefixFrom(ip.WithZone(""), 64).Masked().String()
 }
+
+// NetworkKey returns what usually belongs to one customer of an internet provider: 65,536 networks of the size that AddressKey counts.
+// The logs count by it, so that nobody can fill them from all of these.
+func NetworkKey(address string) string {
+	ip, err := netip.ParseAddr(strings.TrimSpace(address))
+	if err != nil || ip.Unmap().Is4() {
+		return address
+	}
+	return netip.PrefixFrom(ip.WithZone(""), 48).Masked().String()
+}

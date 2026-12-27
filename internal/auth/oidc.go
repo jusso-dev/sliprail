@@ -364,10 +364,10 @@ func (l *claimList) UnmarshalJSON(raw []byte) error {
 }
 
 // amrFactors says what each method of the amr claim proves: something that the person knows, has, or is. The names are from
-// RFC 8176 and from Microsoft Entra ID.
+// RFC 8176 and from Microsoft Entra ID. "rsa" and "x509" are not here, because Entra sends them for the certificate of a computer too.
 var amrFactors = map[string]string{
 	"pwd": "knows", "pin": "knows", "kba": "knows",
-	"otp": "has", "totp": "has", "hotp": "has", "sms": "has", "tel": "has", "emailotp": "has", "hwk": "has", "swk": "has", "pop": "has", "rsa": "has", "x509": "has",
+	"otp": "has", "totp": "has", "hotp": "has", "sms": "has", "tel": "has", "emailotp": "has", "hwk": "has", "swk": "has", "pop": "has",
 	"face": "is", "fpt": "is", "iris": "is", "retina": "is", "vbm": "is",
 }
 

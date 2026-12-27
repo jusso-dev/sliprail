@@ -147,7 +147,7 @@ func (s *Service) recordRateLimited(ctx context.Context, email, clientIP, scope 
 	if s.audit == nil {
 		return
 	}
-	source, kind, name := "address "+AddressKey(clientIP), "accounts", email
+	source, kind, name := "address "+NetworkKey(clientIP), "accounts", email
 	if scope == "account" {
 		source, kind, name = "account "+email, "addresses", clientIP
 	}

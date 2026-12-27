@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -35,6 +37,10 @@ type Server struct {
 	mux        *http.ServeMux
 	recordings recordingsUsage
 	handler    http.Handler
+
+	setupMu    sync.Mutex // for what logWithoutAdministrator has written
+	setupSince time.Time
+	setupLines int
 }
 
 // NewServer creates the HTTP API server and registers all core routes.
