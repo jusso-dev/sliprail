@@ -66,7 +66,10 @@ fi
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli token-revoke --id smoke-siem-collector --session-file /tmp/smoke-aud.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli logout --session-file /tmp/smoke-aud.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli login --server http://127.0.0.1:8080 --email carol.admin@acme.demo --demo --session-file /tmp/smoke-adm.json
-"${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli health-check --session-file /tmp/smoke-adm.json
+# The SSH servers of the demo answer. Its Windows server does not exist, so the check finds that problem and ends with exit code 1.
+HEALTH="$("${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli health-check --session-file /tmp/smoke-adm.json)" && HEALTH_CODE=0 || HEALTH_CODE=$?
+echo "$HEALTH"
+[[ "$HEALTH_CODE" -eq 1 && "$HEALTH" == *"2 of 3 targets are ready, 1 have a problem, 0 of them another host key"* ]]
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli targets-import --file /tmp/smoke-targets.json --dry-run --session-file /tmp/smoke-adm.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli policies-import --file /tmp/smoke-policies.json --dry-run --session-file /tmp/smoke-adm.json
 "${DOCKER_CMD[@]}" compose -p "$PROJECT" exec -T sliprail /usr/local/bin/sliprail cli policy-test --cmd "uptime" --tier 0 --fail-on-match --session-file /tmp/smoke-adm.json

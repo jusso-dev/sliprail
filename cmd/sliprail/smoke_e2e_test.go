@@ -1147,13 +1147,18 @@ func TestLiveDockerComposeStackE2E(t *testing.T) {
 		}
 	}
 
-	// 34. Verify fleet-wide zero-exposure SSH target health sweep across all live seeded SSH targets.
+	// 34. Check all targets. The SSH servers of the demo answer. Its Windows server does not exist, and the check has to say so.
 	var fleetHealth struct {
 		Report sshproxy.FleetHealthReport `json:"report"`
 	}
 	doJSON(http.MethodPost, "/api/v1/targets/health-check", admCk, nil, http.StatusOK, &fleetHealth)
-	if fleetHealth.Report.Checked < 2 || fleetHealth.Report.Passed < 2 || fleetHealth.Report.Failed != 0 || fleetHealth.Report.HostKeyDrift != 0 {
-		t.Fatalf("expected all live compose SSH targets healthy in fleet sweep, got %+v", fleetHealth.Report)
+	if fleetHealth.Report.Checked < 2 || fleetHealth.Report.Passed < 2 || fleetHealth.Report.HostKeyDrift != 0 {
+		t.Fatalf("expected all SSH targets to pass the check, got %+v", fleetHealth.Report)
+	}
+	for _, result := range fleetHealth.Report.Results {
+		if isSSH := result.Protocol == string(pam.ProtocolSSH); result.OK != isSSH {
+			t.Fatalf("expected the SSH targets, and no others, to pass the check, got %+v", result)
+		}
 	}
 
 	// 35. Verify authenticated OpenAPI 3.1.0 specification endpoint inside live Compose stack.
