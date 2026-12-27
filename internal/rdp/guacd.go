@@ -704,6 +704,9 @@ func (s *Service) handleRDPWebSocket(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	ending.WaitFor(&wg)
+	if s.registry != nil {
+		s.registry.HostGone(sessionID) // waiting for guacd must not keep anyone from connecting again
+	}
 
 	termMu.Lock()
 	status := finalStatus

@@ -50,6 +50,7 @@ const (
 	mismatchedNote = " [differs from the keys typed]"
 	confirmedNote  = " [this is what ran, as the screen showed after Enter]"
 	mayHaveRunNote = " [may have run]"
+	goesOnNote     = " [may go on to the right]"
 
 	maxOSCSequenceRunes = 256
 	maxCSIParamRunes    = 32
@@ -183,6 +184,7 @@ var (
 	nameQuestion    = regexp.MustCompile(`(?i)\b(user ?name( for '[^']*')?|user|login( as)?|e-?mail( address)?|account|name)(\s*[\[(][^\])]*[\])])*\s*:\s*$|^enter (the )?file in which to save the key[^:]*:\s*$`)
 	// nextLine matches the prompt of SQL*Plus for the next line of a statement.
 	nextLine    = regexp.MustCompile(`^ {0,2}\d{1,3}  $`)
+	yesOrNo     = regexp.MustCompile(`(?i)[\[(]\s*y(es)?\s*/\s*no?\s*[\])]\s*[?:]?\s*$`)
 	shortAnswer = regexp.MustCompile(`^(?i)(y|yes|n|no|\d{1,2})$`)
 )
 
@@ -351,7 +353,7 @@ func (p *CommandParser) shownAgain(open []*earlyLine, text, rest string, atPromp
 			if !asked && p.prompts.provesShell(left) && e.pasteModes != s.pasteModes && (s.reads() || s.readRow == s.cursorRow()) && found < 0 {
 				found = i
 			}
-		case looksLikePrompt(left) && hasName(left) && !secretQuestion.MatchString(left) && (foundAt < 0 || len(e.letters) > len(open[foundAt].letters)):
+		case looksLikePrompt(left) && hasName(left) && !asksSecret(left) && (foundAt < 0 || len(e.letters) > len(open[foundAt].letters)):
 			foundAt, at = i, left
 		}
 	}
@@ -434,7 +436,7 @@ func (p *CommandParser) splitAtPrompt(text string) (before, rest string, ok bool
 
 // asksForSecret reports whether the host may be asking for a secret in some text. What people typed does not count.
 func (p *CommandParser) asksForSecret(text string, open []*earlyLine) bool {
-	if !secretQuestion.MatchString(text) {
+	if !asksSecret(text) {
 		return false
 	}
 	typed := []string{}
@@ -452,7 +454,7 @@ func (p *CommandParser) asksForSecret(text string, open []*earlyLine) bool {
 		}
 		text = strings.ReplaceAll(text, line, "")
 	}
-	return secretQuestion.MatchString(text)
+	return asksSecret(text)
 }
 
 // fate says whether the log leaves out an early line, once that is clear. If its alert cannot wait any longer, or if the
@@ -506,6 +508,7 @@ type pendingLine struct {
 	length  int         // how much had been typed on the line, or -1
 	keys    int         // and with how many keys
 	breaks  int         // how many line breaks the host had written
+	reverse int         // how often it had asked for reverse video
 }
 
 // enteredLine is what the screen showed when a line was entered. It tells whether the shell has moved on since.
@@ -560,6 +563,14 @@ var secretName = regexp.MustCompile(`(?i)` + secretWords)
 
 // secretQuestion finds the same in the middle of a line, where the host has gone on after the answer.
 var secretQuestion = regexp.MustCompile(`(?i)` + secretWords + `[^:：>?？]*[:：>?？]`)
+
+// hostPrompt matches the usual prompt of Debian and Ubuntu. The name of a host such as "credentials-api-1" asks for nothing.
+var hostPrompt = regexp.MustCompile(`^[\w.-]+@[\w.-]+:[~/]\S* ?[$#]\s*$`)
+
+// asksSecret reports whether some text has a question for a secret in it.
+func asksSecret(text string) bool {
+	return secretQuestion.MatchString(text) && !hostPrompt.MatchString(text)
+}
 
 func isSensitivePromptLine(line string) bool {
 	return len(line) < 512 && sensitivePrompt.MatchString(strings.TrimSpace(line))
@@ -657,9 +668,12 @@ func (p *CommandParser) answeredAt(row int) bool {
 }
 
 // asksForNamedSecret reports whether a question that says nothing itself, such as "Enter a value: ", is for something that the
-// rows above call a secret. Terraform asks for "var.db_password" like that, and shows the answer.
-func (p *CommandParser) asksForNamedSecret(left string) bool {
+// rows above call a secret. Terraform asks for "var.db_password" like that, and shows the answer. Yes or no is no secret.
+func (p *CommandParser) asksForNamedSecret(left, typed string) bool {
 	s := p.screen
+	if yesOrNo.MatchString(left) && (typed == "" || shortAnswer.MatchString(typed)) {
+		return false
+	}
 	if s.fullScreen && !p.panes || !visibleQuestion.MatchString(left) || nameQuestion.MatchString(left) || progress.MatchString(left) {
 		return false
 	}
@@ -680,7 +694,7 @@ func (p *CommandParser) asksForNamedSecret(left string) bool {
 func (p *CommandParser) asksBelowQuestion() bool {
 	s := p.screen
 	left := s.span(s.lineStart(), s.paneLeft(), s.row, s.cursorCol())
-	return p.belowQuestion(left) || p.asksForNamedSecret(left)
+	return p.belowQuestion(left) || p.asksForNamedSecret(left, "")
 }
 
 // belowQuestion is the same for what is to the left of an answer.
@@ -861,6 +875,7 @@ func (p *CommandParser) waitForAnswer() {
 type shownLine struct {
 	text, before, after string
 	suggested, old      string // text that follows, but does not belong to the line
+	unsure              bool   // or old can be a part of it
 	known               bool   // it is clear where typing began
 	atPrompt            bool   // that was at a prompt, so a shell or another program is reading the keys
 	cursorLine          string // everything up to the cursor on its line
@@ -892,7 +907,7 @@ func (p *CommandParser) shown() shownLine {
 	if at := historySearch.FindStringIndex(before); at != nil {
 		before, known, atPrompt = before[at[1]:], true, true // bash puts this in place of the prompt
 	}
-	return shownLine{text: strings.TrimSpace(before + after), before: before, after: after, suggested: rest.suggested, old: rest.old, known: known, atPrompt: atPrompt, cursorLine: strings.TrimSpace(cursorLine)}
+	return shownLine{text: strings.TrimSpace(before + after), before: before, after: after, suggested: rest.suggested, old: rest.old, unsure: rest.unsure, known: known, atPrompt: atPrompt, cursorLine: strings.TrimSpace(cursorLine)}
 }
 
 var historySearch = regexp.MustCompile(`^\((failed )?(reverse-)?i-search\)` + "`[^']*':")
@@ -1396,7 +1411,7 @@ func (p *CommandParser) mightRun(keepsLine, inEditor bool) []ExtractedCommand {
 	}
 	s := p.screen
 	p.mayHaveRun = &pendingLine{ExtractedCommand: c, entered: p.whereEntered(), at: time.Now(), line: p.lineNumber(), last: s.first + s.lineEnd(),
-		text: shown.text, keeps: keepsLine, edits: inEditor, reads: s.reads() || p.prompt.reads && s.pastes, modes: s.pasteModes, length: -1, breaks: p.breaks}
+		text: shown.text, keeps: keepsLine, edits: inEditor, reads: s.reads() || p.prompt.reads && s.pastes, modes: s.pasteModes, length: -1, breaks: p.breaks, reverse: s.reverse}
 	p.mayHaveRun.ran = true // by the time that it is logged
 	p.mayHaveRun.entered.command, p.mayHaveRun.entered.fillsNext = c.Command, keepsLine
 	c.checkOnly = true
@@ -1492,9 +1507,9 @@ func (was *pendingLine) entry() ExtractedCommand {
 }
 
 // onlySelects reports whether a "v" was the key of zsh that selects text, and not the one of bash that opens an editor. The shell has
-// answered, still reads, and shows the same line.
+// answered with reverse video, still reads, and shows the same line. Anything else can be a late answer to the key before.
 func (p *CommandParser) onlySelects(was *pendingLine) bool {
-	return was.edits && was.stayed && squeeze(p.shown().text) == squeeze(was.text)
+	return was.edits && was.stayed && p.screen.reverse != was.reverse && squeeze(p.shown().text) == squeeze(was.text)
 }
 
 // unknown is the entry for a line of which nobody can tell whether it ran.
@@ -1740,7 +1755,7 @@ func (p *CommandParser) enter() []ExtractedCommand {
 	p.dropWhatEndedAProgram()
 	if line := p.line.String(); p.started && !p.sensitive && p.line.exact && line != "" { // the question can have come after typing began
 		left, ok := cutLine(p.screen.span(p.screen.lineStart(), p.screen.paneLeft(), p.screen.row, p.screen.cursorCol()), []rune(squeeze(line)))
-		p.sensitive = ok && (p.belowQuestion(left) || p.asksForNamedSecret(left))
+		p.sensitive = ok && (p.belowQuestion(left) || p.asksForNamedSecret(left, line))
 	}
 	forgotten, typed, keys, shown := p.forgotten, p.line.String(), string(p.line.keys), p.shown().text
 	p.forgotten = ""
@@ -1813,7 +1828,7 @@ func (p *CommandParser) isBehindPrompt() bool {
 		return false
 	}
 	left, ok := cutLine(p.screen.span(p.screen.lineStart(), 0, p.screen.row, p.screen.cursorCol()), []rune(squeeze(p.line.String())))
-	if !ok || !looksLikePrompt(left) || secretQuestion.MatchString(left) {
+	if !ok || !looksLikePrompt(left) || asksSecret(left) {
 		return false
 	}
 	// A program can show "> " too, below a question. A shell shows it directly below the line before, for the rest of a command.
@@ -1997,6 +2012,10 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	}
 	// Only the shell knows for sure that this is not part of the line.
 	aside := []string{shown.suggested, shown.old, shown.text + " " + shown.old}
+	note := ""
+	if shown.unsure {
+		note = goesOnNote
+	}
 
 	switch {
 	case exact && isShown && strings.Contains(typed, "\n"): // pasted, so all of it runs now
@@ -2072,9 +2091,9 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		}
 		return lines
 	case !exact && unsure:
-		return []ExtractedCommand{{Command: shown.text, hints: append(aside, typed), prompt: at}}
+		return []ExtractedCommand{{Command: shown.text + note, also: []string{shown.text}, hints: append(aside, typed), prompt: at}}
 	case !exact: // everything that was typed is still there, even if a slow screen does not show it yet
-		return []ExtractedCommand{{Command: shown.text, also: []string{typed}, hints: aside, prompt: at}}
+		return []ExtractedCommand{{Command: shown.text + note, also: []string{typed, shown.text}, hints: aside, prompt: at}}
 	case strings.Contains(shown.before, "\n"):
 		// Something else wrote to the screen while the line was typed, such as a job in the background.
 		if !prompt.severalRows && isInterrupted(squeeze(shown.text), squeeze(typed)) {

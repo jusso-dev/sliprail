@@ -959,6 +959,47 @@ func (s *Service) hashFinished(path, session, sealed string) (sha string, size i
 	return sha, size, err
 }
 
+// hashUnfinished takes the hash of recordings whose session was killed or has ended, if the server stopped before guacd was done with them.
+func (s *Service) hashUnfinished(ctx context.Context) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, grant_id, target_id, target_name, recording_path, recording_key FROM pam_sessions
+		WHERE status != 'active' AND recording_path != '' AND recording_sha256 = '' AND ended_at >= ?`, store.FormatTime(s.nowUTC().Add(-7*24*time.Hour)))
+	if err != nil {
+		log.Printf("recordings without a hash: %v", err)
+		return
+	}
+	type unfinished struct{ id, grant, target, name, path, key string }
+	var all []unfinished
+	for rows.Next() {
+		var u unfinished
+		if err := rows.Scan(&u.id, &u.grant, &u.target, &u.name, &u.path, &u.key); err != nil {
+			break
+		}
+		if s.recordingsDir == "" || recordingPathWithinDir(s.recordingsDir, u.path) {
+			all = append(all, u)
+		}
+	}
+	rows.Close()
+	var wg sync.WaitGroup
+	for _, u := range all {
+		wg.Go(func() {
+			sha, size, err := s.hashFinished(u.path, u.id, u.key)
+			if err == nil {
+				err = changeOne(s.db.ExecContext(ctx, `UPDATE pam_sessions SET recording_sha256 = ?, recording_bytes = ? WHERE id = ? AND recording_sha256 = ''`, sha, size, u.id))
+			}
+			if err != nil {
+				log.Printf("session %s: the recording has no hash: %v", u.id, err)
+				return
+			}
+			if s.audit != nil {
+				_, _ = s.audit.Record(ctx, audit.Entry{Action: "session.recording_sealed", Outcome: "success", ActorEmail: "system:recovery", ActorRole: "system",
+					TargetID: u.target, TargetName: u.name, SessionID: u.id, GrantID: u.grant, Reason: "The server had stopped before it could do this at the end of the session",
+					Details: map[string]any{"recording_sha256": sha, "recording_bytes": size}})
+			}
+		})
+	}
+	wg.Wait()
+}
+
 // RecoverOrphanedSessions cleans up any sessions left in 'active' state after an abrupt crash or restart.
 // If an unsealed partial .cast recording file exists on disk, it computes and stores its SHA-256 digest and byte size
 // without mutating the evidence file, transitions the row to 'failed', and appends a session.recovered audit event.
@@ -997,6 +1038,7 @@ func (s *Service) RecoverOrphanedSessions(ctx context.Context) (int, error) {
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	defer s.hashUnfinished(ctx)
 
 	// guacd can still be writing the recordings of desktops that were open. All of them are waited for at the same time.
 	type hashed struct {

@@ -313,15 +313,15 @@ func (g *Gateway) handleDownloadEvidenceBundle(w http.ResponseWriter, r *http.Re
 }
 
 // upTo leaves out what has happened since the export began, so that the files of a bundle fit together. A command is in the list a
-// moment before it is in the audit log. So in a session that is still open, the last one can have no event yet. Otherwise a command
+// moment before it is in the audit log. So in a session that is still open, the very last one can have no event yet. Any other command
 // without an event stays in the bundle, because then something is wrong, and verify-bundle says so.
 func upTo(moment time.Time, events []audit.Event, commands []pam.SessionCommand, notes []pam.SessionNote, open bool) ([]audit.Event, []pam.SessionCommand, []pam.SessionNote) {
 	later := func(timestamp string) bool {
 		t, err := store.ParseTime(timestamp)
 		return err == nil && t.After(moment)
 	}
-	if at := slices.IndexFunc(events, func(ev audit.Event) bool { return later(ev.Timestamp) }); at >= 0 {
-		events = events[:at]
+	for len(events) > 0 && later(events[len(events)-1].Timestamp) { // only at the end, because the clock can have been ahead earlier
+		events = events[:len(events)-1]
 	}
 	notes = slices.DeleteFunc(notes, func(n pam.SessionNote) bool { return later(n.CreatedAt) })
 	if open {
@@ -331,7 +331,12 @@ func upTo(moment time.Time, events []audit.Event, commands []pam.SessionCommand,
 				last = max(last, int(n))
 			}
 		}
-		commands = slices.DeleteFunc(commands, func(c pam.SessionCommand) bool { return c.Seq > last })
+		commands = slices.DeleteFunc(commands, func(c pam.SessionCommand) bool { return c.Seq > last && later(c.RecordedAt) })
+		if n := len(commands); n > 0 && commands[n-1].Seq > last {
+			if at, err := store.ParseTime(commands[n-1].RecordedAt); err == nil && moment.Sub(at) < 10*time.Second {
+				commands = commands[:n-1]
+			}
+		}
 	}
 	return events, commands, notes
 }

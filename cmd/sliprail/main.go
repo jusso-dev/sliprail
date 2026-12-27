@@ -322,9 +322,10 @@ func runServe(args []string) int {
 		killed := registry.KillAll("system:shutdown", "Sliprail gateway shutting down gracefully")
 		if killed > 0 {
 			log.Printf("graceful shutdown: terminating %d active privileged session(s)", killed)
-			if !registry.WaitIdle(5 * time.Second) {
-				log.Printf("graceful shutdown: timed out waiting for active sessions to seal recordings")
-			}
+		}
+		// Also for a session that somebody has just killed. guacd can write on for some seconds, and must then be quiet for two.
+		if !registry.WaitIdle(12 * time.Second) {
+			log.Printf("graceful shutdown: timed out waiting for active sessions to seal recordings")
 		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

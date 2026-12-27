@@ -110,7 +110,7 @@ func (b *promptBook) provesShell(prompt string) bool {
 	if strings.HasPrefix(promptKey(prompt), "=") && strings.TrimSpace(b.last) != "" { // only words, as in "What is your API token? "
 		return false
 	}
-	return strings.Trim(strings.TrimSpace(prompt), ">›") != "" && !isClientPrompt(prompt) && !secretQuestion.MatchString(prompt)
+	return strings.Trim(strings.TrimSpace(prompt), ">›") != "" && !isClientPrompt(prompt) && !asksSecret(prompt)
 }
 
 // promptShape replaces each name in a prompt, so that it stays the same when the folder or the time changes.

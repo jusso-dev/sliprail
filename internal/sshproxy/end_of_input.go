@@ -37,8 +37,7 @@ func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int6
 		if lineOpen && stillOpen { // otherwise a program has taken the keys, and Enter would answer its next question
 			key, lineOpen = '\r', false
 		} else {
-			lineOpen = false
-			answered = output
+			answered = output // the line can still come back, as when a slow command or a shell that starts has not read it yet
 		}
 		if !typeKey(key) {
 			return

@@ -133,9 +133,10 @@ func (b folderBackup) run(ctx context.Context) (res folderBackupResult, err erro
 	// A recording can be encrypted while this runs. Then the original is gone, and only the copy from before fits to the database, or
 	// the database that comes next. So the recordings come first and last, and the database once more if it does not fit.
 	newOnes, problems, onServer := map[string]int64{}, map[string]string{}, 0
+	var open map[string]bool
 	copyRecordings := func() error {
-		open, err := b.openDesktops(ctx)
-		if err != nil {
+		var err error
+		if open, err = b.openDesktops(ctx); err != nil {
 			return err
 		}
 		onServer = 0
@@ -172,7 +173,7 @@ func (b folderBackup) run(ctx context.Context) (res folderBackupResult, err erro
 			return res, err
 		}
 		var changed []string
-		if changed, res.Missing, err = b.unfit(ctx, res.Database, copies); err != nil {
+		if changed, res.Missing, err = b.unfit(ctx, res.Database, copies, open); err != nil {
 			return res, err
 		}
 		if try == 5 { // trying again does not help, and a copy of the database is worth more than none
@@ -201,7 +202,8 @@ func (b folderBackup) run(ctx context.Context) (res folderBackupResult, err erro
 	return b.cleanUp(ctx, copies, res)
 }
 
-// openDesktops returns the recordings of remote desktops that are still open. guacd writes them without encryption, and Sliprail
+// openDesktops returns the recordings of remote desktops that are still open, or were until a moment ago, so that they have no hash
+// yet. guacd writes them without encryption, and Sliprail
 // encrypts them at the end. So the next backup has them, and nobody can read them in this one.
 func (b folderBackup) openDesktops(ctx context.Context) (map[string]bool, error) {
 	st, err := store.OpenForBackup(b.db)
@@ -209,7 +211,8 @@ func (b folderBackup) openDesktops(ctx context.Context) (map[string]bool, error)
 		return nil, err
 	}
 	defer st.Close()
-	rows, err := st.DB().QueryContext(ctx, `SELECT recording_path FROM pam_sessions WHERE status = ? AND protocol = ? AND recording_path != ''`, pam.SessionActive, pam.ProtocolRDP)
+	rows, err := st.DB().QueryContext(ctx, `SELECT recording_path FROM pam_sessions WHERE protocol = ? AND recording_path != ''
+		AND (status = ? OR recording_sha256 = '' AND ended_at >= ?)`, pam.ProtocolRDP, pam.SessionActive, store.FormatTime(time.Now().Add(-5*time.Minute)))
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +229,7 @@ func (b folderBackup) openDesktops(ctx context.Context) (map[string]bool, error)
 }
 
 // unfit compares the recordings with a copy of the database. A recording that has changed since belongs to a later one.
-func (b folderBackup) unfit(ctx context.Context, database, copies string) (changed, missing []string, err error) {
+func (b folderBackup) unfit(ctx context.Context, database, copies string, open map[string]bool) (changed, missing []string, err error) {
 	st, err := store.OpenSnapshotReadOnly(database)
 	if err != nil {
 		return nil, nil, err
@@ -251,7 +254,7 @@ func (b folderBackup) unfit(ctx context.Context, database, copies string) (chang
 		info, err := os.Lstat(filepath.Join(copies, name))
 		_, original := os.Lstat(filepath.Join(b.recordings, name))
 		switch {
-		case status == string(pam.SessionActive): // it grows, but if it was encrypted since, the copy can end too early
+		case status == string(pam.SessionActive) || open[name]: // it grows, but if it was encrypted since, the copy can end too early
 			if original != nil && b.hasAnother(id, name) {
 				changed = append(changed, id)
 			}

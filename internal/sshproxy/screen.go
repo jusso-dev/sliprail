@@ -43,6 +43,7 @@ type screen struct {
 
 	over    lineOver // whether the shell has finished with the line that the cursor was on
 	marks   bool     // the shell reads a line, as far as it has said
+	reverse int      // how often the terminal has been asked for reverse video, in which zsh shows what is selected
 	filled  bool     // the last character went to the last column, and the cursor has not left the row since
 	bells   int      // how often the terminal has been asked to beep
 	partial []byte   // an unfinished character or control sequence
@@ -343,6 +344,7 @@ type lineRest struct {
 	text      string // as far as it belongs to the line that is being typed
 	suggested string // the rest of a command that the shell only offers, which is not part of the line until someone accepts it
 	old       string // it was on the row before typing began, such as a prompt at the right edge or a progress report
+	unsure    bool   // in a pane of tmux, old was not there before typing began, so it can be the rest of the command
 	follows   bool   // the line does go on with the text that was given
 }
 
@@ -380,12 +382,13 @@ func (s *screen) restFrom(row, col int, prompt screenPos, typed string, exact bo
 		return removed
 	}
 	if s.fullScreen {
-		if border := slices.IndexFunc(cells[least:end], func(cell rune) bool { return char(cell) == '│' }); border >= 0 {
+		if border := slices.IndexFunc(cells[least:end], func(cell rune) bool { return strings.ContainsRune("│┃║", char(cell)) }); border >= 0 {
 			cut(least + border) // another pane is on the same row
 		}
 		for i := least; i < end; i++ {
 			if isBlank(cells[i]) && i+1 < end && isBlank(cells[i+1]) {
 				rest.old = cut(i) // or it is the rest of the command, so the rules have to see it
+				rest.unsure = strings.TrimSpace(rest.old) != "" && !sameButDigits(squeeze(rest.old), squeeze(cellText(prompt.right)))
 				break
 			}
 		}
@@ -443,6 +446,18 @@ func oldFrom(cells []rune, least, offset int, prompt screenPos) int {
 		at++
 	}
 	return at
+}
+
+// sameButDigits compares some text with what was there before. It can have a clock in it.
+func sameButDigits(is, was string) bool {
+	digit := func(r rune) rune {
+		if unicode.IsDigit(r) {
+			return '0'
+		}
+		return r
+	}
+	was, _, _ = strings.Cut(was, "│")
+	return strings.Map(digit, is) == strings.Map(digit, was)
 }
 
 // hasOwnColour reports whether some cells all have one colour, other than the usual one and that of the cell before.
@@ -907,6 +922,8 @@ func (s *screen) style(params string) {
 			s.dim, s.grey, s.colour = false, false, 0
 		case n == 2:
 			s.dim = true
+		case n == 7:
+			s.reverse++
 		case n == 22:
 			s.dim = false
 		case n == 90:

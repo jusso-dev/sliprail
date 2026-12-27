@@ -272,6 +272,22 @@ func (r *SessionRegistry) GetObservable(sessionID string) (*SessionBroadcaster, 
 func (r *SessionRegistry) Unregister(sessionID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.free(sessionID)
+	if _, ok := r.tracked[sessionID]; ok {
+		delete(r.tracked, sessionID)
+		r.wg.Done()
+	}
+}
+
+// HostGone lets the next session have the place of one whose host has gone, while its handler still waits for the recording.
+// WaitIdle goes on waiting for the handler.
+func (r *SessionRegistry) HostGone(sessionID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.free(sessionID)
+}
+
+func (r *SessionRegistry) free(sessionID string) {
 	delete(r.pendingSlots, sessionID)
 	if ses, ok := r.sessions[sessionID]; ok {
 		if holder, rOk := r.reserved[ses.meta.TargetID]; rOk && holder.SessionID == sessionID {
@@ -285,10 +301,6 @@ func (r *SessionRegistry) Unregister(sessionID string) {
 				break
 			}
 		}
-	}
-	if _, ok := r.tracked[sessionID]; ok {
-		delete(r.tracked, sessionID)
-		r.wg.Done()
 	}
 }
 
