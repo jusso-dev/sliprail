@@ -2,9 +2,13 @@ package k8sproxy_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jusso-dev/sliprail/internal/audit"
+	"github.com/jusso-dev/sliprail/internal/pam"
 )
 
 // One request could not be logged, and was not sent. The session goes on. The numbers in the log must have no gap, because verify-bundle
@@ -34,5 +38,38 @@ func TestNoGapAfterARequestThatWasNotSent(t *testing.T) {
 		if n := ev.Details["seq"]; n != float64(i+1) {
 			t.Errorf("event %d has the number %v", i+1, n)
 		}
+	}
+}
+
+// Someone types while a command runs, and then only watches. The database is full when that is logged. The shell must end at the first line
+// that cannot be logged, also if no key follows.
+func TestExecEndsIfALineTypedAheadCannotBeLogged(t *testing.T) {
+	for _, lines := range []int{1, 8} {
+		t.Run(fmt.Sprint(lines), func(t *testing.T) {
+			c := newEnv(t, nil, nil).connect()
+			shell, code, body := c.exec("command=busy&stdin=true&tty=true")
+			if shell == nil {
+				t.Fatal(code, body)
+			}
+			shell.readUntil("web$ ")
+			before := busyRan.Load()
+			for i := range lines + 1 {
+				shell.typeText(fmt.Sprintf("touch m%d\r", i))
+				time.Sleep(50 * time.Millisecond)
+			}
+			if _, err := c.st.DB().Exec(`CREATE TRIGGER full BEFORE INSERT ON session_commands BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`); err != nil {
+				t.Fatal(err)
+			}
+			started := time.Now()
+			out, _ := shell.readUntil("")
+			took := time.Since(started)
+			ses := c.execSession(pam.SessionKilled)
+			if ran := busyRan.Load() - before; ran > 4 || took > 4500*time.Millisecond { // readUntil gives up after 5 seconds
+				t.Errorf("%d of %d ran, and it ended after %v\n%q", ran, lines+1, took, out)
+			}
+			if !strings.Contains(ses.TerminationReason, "could not be checked and logged") {
+				t.Errorf("%s: %s", ses.TerminatedBy, ses.TerminationReason)
+			}
+		})
 	}
 }

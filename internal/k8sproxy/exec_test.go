@@ -45,6 +45,34 @@ func serveExec(w http.ResponseWriter, r *http.Request) {
 		floodStopped.Store(time.Now().UnixNano())
 		return
 	}
+	if command == "busy" { // a shell that runs a command for two seconds, and reads what was typed meanwhile after that
+		send(1, "web$ ")
+		typed := make(chan string, 100)
+		go func() {
+			defer close(typed)
+			for {
+				_, msg, err := conn.Read(ctx)
+				if err != nil {
+					return
+				}
+				if msg[0] == 0 {
+					typed <- string(msg[1:])
+				}
+			}
+		}()
+		first := true
+		for line := range typed {
+			line = strings.TrimRight(line, "\r\n")
+			send(1, line+"\r\n")
+			busyRan.Add(1)
+			if time.Sleep(300 * time.Millisecond); first {
+				time.Sleep(2 * time.Second)
+			}
+			first = false
+			send(1, "web$ ")
+		}
+		return
+	}
 	if q.Get("stdin") != "true" {
 		send(1, "ran: "+command+"\n")
 		send(3, `{"metadata":{},"status":"Success"}`)
@@ -86,6 +114,9 @@ func serveExec(w http.ResponseWriter, r *http.Request) {
 
 // What the toy cluster's "yes" command has sent, and when its connection was cut.
 var floodSent, floodStopped atomic.Int64
+
+// How many lines the toy cluster's "busy" shell has run.
+var busyRan atomic.Int64
 
 type execClient struct {
 	*kubeClient

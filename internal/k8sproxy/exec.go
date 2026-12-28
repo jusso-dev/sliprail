@@ -151,7 +151,7 @@ func (s *Service) handleExec(w http.ResponseWriter, r *http.Request, ses *sessio
 	e.clusterCtx, e.cutCluster = context.WithCancel(e.ctx)
 	defer e.cutCluster()
 	e.guard.OnFailure(func() {
-		e.end(pam.SessionKilled, "system:policy", "Commands could not be checked and logged, so the session was ended")
+		e.end(pam.SessionKilled, "system:policy", notLogged)
 	})
 	e.lastInput.Store(time.Now().UnixNano())
 	e.record("session.started", "", map[string]any{"command": pam.PrintableCommand(info.String()), "terminal": e.terminal, "parent_session_id": ses.id})
@@ -350,9 +350,13 @@ func (e *execRecording) endOfInput() bool {
 	return e.allowed(blocked, err) && e.stdin(ready)
 }
 
+// notLogged is why a session ends if a command cannot be saved.
+const notLogged = "Commands could not be checked and logged, so the session was ended"
+
 func (e *execRecording) allowed(blocked *sshproxy.BlockedCommand, err error) bool {
 	if err != nil {
-		e.recordingFailed(err)
+		log.Printf("kubernetes proxy: session %s: %v", e.id, err)
+		e.end(pam.SessionKilled, "system:policy", notLogged)
 		return false
 	}
 	if blocked != nil {
