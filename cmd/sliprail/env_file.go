@@ -16,6 +16,7 @@ func loadEnvFile(path string) error {
 	if err != nil {
 		return err
 	}
+	fromFile := map[string]bool{}
 	for i, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' || line[0] == ';' {
@@ -25,9 +26,12 @@ func loadEnvFile(path string) error {
 		if name = strings.TrimSpace(name); !ok || !settingName.MatchString(name) {
 			return fmt.Errorf("line %d of %s is not a setting such as NAME=value", i+1, path) // without the line, which can be a secret
 		}
-		if _, set := os.LookupEnv(name); set {
+		// What the environment has already counts. Of two lines in the file, the last one does, as for systemd. Otherwise these commands would
+		// not have the settings that the server has.
+		if _, set := os.LookupEnv(name); set && !fromFile[name] {
 			continue
 		}
+		fromFile[name] = true
 		value = strings.TrimSpace(value)
 		if plain := unquote(value); plain == value && strings.Contains(value, `\`) {
 			return fmt.Errorf("line %d of %s has a backslash, which systemd would take out; put single quotes around the value of %s", i+1, path, name)

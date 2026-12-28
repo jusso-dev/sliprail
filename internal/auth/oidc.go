@@ -491,7 +491,11 @@ func sanitiseOIDCUpstreamError(err error) string {
 		}
 		code := sanitiseOIDCQueryValue(retErr.ErrorCode, 64)
 		if status > 0 && code != "" {
-			return fmt.Sprintf("token endpoint HTTP %d (%s)", status, code)
+			text := fmt.Sprintf("token endpoint HTTP %d (%s)", status, code)
+			if code == "invalid_client" || code == "unauthorized_client" {
+				text += ". Check SLIPRAIL_OIDC_CLIENT_ID and SLIPRAIL_OIDC_CLIENT_SECRET. A secret can also have expired"
+			}
+			return text
 		}
 		if status > 0 {
 			return fmt.Sprintf("token endpoint HTTP %d", status)

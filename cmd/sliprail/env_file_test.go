@@ -18,13 +18,13 @@ func TestSettingsFromAFile(t *testing.T) {
 		}
 		return loadEnvFile(path)
 	}
-	want := map[string]string{"SLP_PLAIN": "abc=", "SLP_SPACES": "Example Pty Ltd", "SLP_SINGLE": `^(CHG|INC)-[0-9]+$`, "SLP_DOUBLE": `a "b" $c \d`, "SLP_EMPTY": "", "SLP_SET": "from the shell", "SLP_HASH": "a#b"}
+	want := map[string]string{"SLP_PLAIN": "abc=", "SLP_SPACES": "Example Pty Ltd", "SLP_SINGLE": `^(CHG|INC)-[0-9]+$`, "SLP_DOUBLE": `a "b" $c \d`, "SLP_EMPTY": "", "SLP_SET": "from the shell", "SLP_HASH": "a#b", "SLP_TWICE": "the last one"}
 	for name := range want {
 		t.Setenv(name, "") // so that the test puts everything back
 		os.Unsetenv(name)
 	}
 	t.Setenv("SLP_SET", want["SLP_SET"])
-	if err := write("# a note\r\n; another\r\n\r\nSLP_PLAIN=abc=\r\n  SLP_SPACES=Example Pty Ltd  \nSLP_SINGLE='^(CHG|INC)-[0-9]+$'\nSLP_DOUBLE=\"a \\\"b\\\" \\$c \\\\d\"\nSLP_EMPTY=\nSLP_SET=from the file\nSLP_HASH=a#b"); err != nil {
+	if err := write("# a note\r\n; another\r\n\r\nSLP_PLAIN=abc=\r\n  SLP_SPACES=Example Pty Ltd  \nSLP_SINGLE='^(CHG|INC)-[0-9]+$'\nSLP_DOUBLE=\"a \\\"b\\\" \\$c \\\\d\"\nSLP_EMPTY=\nSLP_SET=from the file\nSLP_HASH=a#b\nSLP_TWICE=the first one\nSLP_SET=again\nSLP_TWICE='the last one'"); err != nil {
 		t.Fatal(err)
 	}
 	for name, value := range want {

@@ -2,8 +2,12 @@ package auth
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
+
+	"golang.org/x/oauth2"
 )
 
 // Some providers send a single group without a list. That must not stop the sign-in.
@@ -54,6 +58,16 @@ func TestWhatCountsAsMFA(t *testing.T) {
 	} {
 		if got := hasMFAClaim(c.amr); got != c.want {
 			t.Errorf("%q: got %v", c.amr, got)
+		}
+	}
+}
+
+// A wrong or expired client secret stops everyone from signing in, so the server's log has to name the setting.
+func TestWrongClientSecretIsExplained(t *testing.T) {
+	for code, names := range map[string]bool{"unauthorized_client": true, "invalid_client": true, "invalid_grant": false} {
+		err := &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusUnauthorized}, ErrorCode: code}
+		if got := sanitiseOIDCUpstreamError(err); strings.Contains(got, "SLIPRAIL_OIDC_CLIENT_SECRET") != names {
+			t.Errorf("%s: %q", code, got)
 		}
 	}
 }

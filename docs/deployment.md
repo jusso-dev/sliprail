@@ -162,6 +162,12 @@ Sliprail works with any provider that supports OpenID Connect with a client secr
 | `SLIPRAIL_OIDC_ALLOWED_TENANT_ID` | Leave it out. Only Entra ID has tenants |
 | `SLIPRAIL_OIDC_REQUIRE_MFA` | Set `true` only if the provider sends an `amr` claim. It must contain `mfa`, a passkey (`fido`), or two kinds of proof, such as `pwd` and `otp`. Otherwise require MFA for this application in the provider itself |
 
+**Keycloak**, tested with version 26, needs three things that it does not do by itself:
+
+1. Create a client with **Client authentication** turned on, and add the redirect URI from step 2 above to **Valid redirect URIs**. The secret is under **Credentials** of the client. The issuer is `https://<your Keycloak>/realms/<your realm>`.
+2. Keycloak sends no groups. In the client, open **Client scopes**, then the scope that ends in `-dedicated`, and add a mapper of the type **Group Membership**. Set **Token Claim Name** to `groups`, and turn off **Full group path**. Otherwise a group arrives as `/sliprail-admins`, with a slash in front, and nobody becomes an administrator.
+3. Turn on **Email verified** for each person. Sliprail refuses an address that the provider has not confirmed, and Keycloak leaves this off for accounts that an administrator creates.
+
 ### Local accounts
 
 Set `SLIPRAIL_AUTH_MODE=local`, or `hybrid` to allow both, and restart Sliprail. The example for systemd starts with `oidc`, which accepts no Sliprail passwords.

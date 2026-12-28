@@ -110,7 +110,7 @@ const SIGN_IN_PROBLEMS: Record<string, string> = {
   refused: 'Your identity provider did not let you in. You may not be assigned to this application, so ask your administrator.',
   expired: 'That sign-in took too long, or was started in another browser. Try again.',
   provider: 'Your identity provider did not answer. Try again in a minute. The reason is in the server log.',
-  failed: 'The sign-in did not work. Try again. If it keeps failing, an administrator can see the reason in the audit log.',
+  failed: 'The sign-in did not work. Try again. If it keeps failing, an administrator can see the reason in the audit log, or in the log of the server.',
 };
 
 /** Why a sign-in at the identity provider failed, if the server has just sent the person back here because of it. */

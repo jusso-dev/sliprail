@@ -10,7 +10,7 @@ import (
 )
 
 // elsewhere are the buttons and pages of other products that the guides name.
-var elsewhere = map[string]bool{"Token configuration": true}
+var elsewhere = map[string]bool{"Token configuration": true, "Client scopes": true, "Email verified": true, "Full group path": true}
 
 var (
 	instruction = regexp.MustCompile("(?i)\\b(?:select|open|choose|under|turn on|fill in|then|and|>) \\*\\*([^*]+)\\*\\*")
