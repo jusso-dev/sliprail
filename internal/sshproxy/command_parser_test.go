@@ -362,7 +362,7 @@ func TestIsUnfinished(t *testing.T) {
 		{"ops@syd:~$ ", "drop\n", false}, {"ops@syd:~$ ", "echo 'a\n", true}, {"root@syd:~# ", "exec bash\n", false},
 		{"prod=# ", "drop table x\n", true}, {"mysql> ", "call monthly()\n", true}, {"mysql> ", "call monthly();\n", false},
 	} {
-		if got := isUnfinished(tc.text, tc.prompt); got != tc.want {
+		if got, _ := isUnfinished(tc.text, tc.prompt); got != tc.want {
 			t.Errorf("%q after %q: got %v, want %v", tc.text, tc.prompt, got, tc.want)
 		}
 	}

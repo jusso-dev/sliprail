@@ -43,12 +43,14 @@ type CommandGuard struct {
 	endRow  int // where the cursor was when atEndOfInput was called before, and what was to the left of it
 	endText string
 
-	unfinished    string // earlier lines of a command that continues
-	statement     string // the lines so far of a statement that is not finished
-	statementAt   string // the prompt at which it began, if known
-	script        []byte // commands piped to a shell that may not be sent yet
-	scriptChecked int    // how much of that has been checked
-	dataTail      []byte // the end of the last line sent to another program
+	unfinished     string // earlier lines of a command that continues
+	late           bool   // the screen never showed the last of them, so the next line can seem to be at the prompt before it
+	statement      string // the lines so far of a statement that is not finished
+	withoutRemarks string // the same as a shell sees it
+	statementAt    string // the prompt at which it began, if known
+	script         []byte // commands piped to a shell that may not be sent yet
+	scriptChecked  int    // how much of that has been checked
+	dataTail       []byte // the end of the last line sent to another program
 }
 
 // BlockedCommand describes a command that a rule refused to let through.
@@ -163,6 +165,10 @@ func (g *CommandGuard) Input(data []byte, send func([]byte) error) (*BlockedComm
 				}
 			}
 			g.parser.waitForEcho(func() { g.failed = errors.Join(g.failed, g.writeQueue(false)) })
+			if g.failed != nil { // the session ends, so this line must not run
+				ready = ready[:min(lineStart, len(ready))]
+				return nil, errors.Join(g.failed, flush())
+			}
 		}
 		if blocked, err := g.checkAll(g.parser.FeedInput(data[i : i+1])); blocked != nil || err != nil {
 			g.parser.blocked()
@@ -225,7 +231,7 @@ func (g *CommandGuard) check(command string, redacted bool, also ...string) (*Bl
 
 func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	if c.checked {
-		return g.enqueue(logEntry{command: c.Command})
+		return g.enqueue(logEntry{command: c.Command, ran: c.ran})
 	}
 	// Without the rules, a command that should be blocked could get through.
 	rules, err := g.pam.ListCommandPolicies(context.Background())
@@ -236,7 +242,9 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	if !c.Redacted && !c.unread {
 		readings = append([]string{c.Command}, c.also...)
 	}
-	if g.isNewCommand(c.prompt) {
+	isNew := g.isNewCommand(c.prompt)
+	stale := isNew && g.late
+	if isNew && !stale {
 		if g.unfinished != "" { // the prompt for the rest of a command can be set to look like the usual one
 			for _, reading := range readings {
 				c.hints = append(slices.Clone(c.hints), g.unfinished+reading)
@@ -252,27 +260,32 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	}
 	for _, reading := range readings {
 		// A line that ends in a backslash continues on the next one.
-		consider(g.judge(g.unfinished+reading, rules))
-		if g.unfinished != "" && c.prompt == "" {
+		consider(g.judge(g.unfinished+c.indent+reading, rules))
+		if g.unfinished != "" && (c.prompt == "" && !c.follows || stale) {
 			consider(g.judge(reading, rules)) // the line before can have been for another program, and must not hide this one
 		}
 		consider(g.judgeAcrossLines(reading, rules))
 	}
 	for _, hint := range c.hints {
-		found := g.judge(hint, rules)
-		found.kill = false
-		consider(found)
+		for _, text := range []string{hint, g.unfinished + hint} {
+			found := g.judge(text, rules)
+			found.kill = false
+			consider(found)
+		}
 	}
 	v.kill = v.kill && !c.ran
 	if c.unread && !c.checkOnly && !c.onlyIfFlagged && !v.flagged && g.canBlock(rules) {
 		v = verdict{flagged: true, ruleID: "unreadable-command", reason: "Sliprail could not tell what this ran. Check the recording."}
+	}
+	if c.onlyIfFlagged && g.late && len(c.hints) == 1 {
+		g.unfinished = unfinishedPart(g.unfinished + c.hints[0])
 	}
 	if c.onlyIfFlagged && !v.flagged {
 		return nil, nil
 	}
 	if c.checkOnly && !v.kill {
 		if c.continues {
-			g.remember(readings[0])
+			g.remember(c.indent + readings[0])
 		}
 		return nil, nil
 	}
@@ -280,9 +293,20 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 		if g.statement == "" {
 			g.statementAt = c.prompt
 		}
-		g.remember(readings[0])
+		line := readings[0]
+		for _, note := range []string{mismatchedNote, goesOnNote, mixedNote} {
+			line = strings.TrimSuffix(line, note)
+		}
+		if stale {
+			if g.statement = ""; len(c.also) > 0 {
+				line = c.also[len(c.also)-1] // the screen still has the line before
+			}
+		}
+		g.remember(c.indent + line)
+		g.late = stale && g.unfinished != ""
 	} else if len(readings) > 0 {
-		g.unfinished = unfinishedPart(g.unfinished + readings[0]) // the host was too late to show it, but the shell has it all the same
+		g.remember(c.indent + readings[0]) // the host was too late to show it, but the shell has it all the same
+		g.late = g.unfinished != "" || g.statement != ""
 	}
 	if g.hidden++; !c.Redacted {
 		g.hidden = 0
@@ -290,7 +314,7 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	if c.Redacted && !v.flagged && (c.exposed || g.hidden > maxHiddenLines) {
 		v = g.leaveOut("The log leaves out what was typed here, because the host asked for a secret or did not show it. That can also hide a command, so check the recording.")
 	}
-	return g.enqueue(logEntry{command: c.Command, redacted: c.Redacted, verdict: v, early: c.early})
+	return g.enqueue(logEntry{command: c.Command, redacted: c.Redacted, verdict: v, early: c.early, ran: c.ran})
 }
 
 // maxHiddenLines is how many answers in a row may be hidden without an alert. Changing a password takes three.
@@ -325,7 +349,7 @@ const manyLeftOut = 16
 // unfinishedPart returns what a shell keeps of a line that ends in a backslash, because the command goes on with the next line.
 func unfinishedPart(line string) string {
 	rest, continues := strings.CutSuffix(line, `\`)
-	if !continues || strings.HasSuffix(rest, `\`) || len(rest) > maxScriptLine {
+	if before := strings.TrimRight(rest, `\`); !continues || (len(rest)-len(before))%2 != 0 || len(rest) > maxScriptLine { // two of them are only a letter
 		return ""
 	}
 	return rest
@@ -336,15 +360,18 @@ func (g *CommandGuard) remember(line string) {
 	g.unfinished = unfinishedPart(g.unfinished + line)
 	statement := g.statement + line + "\n"
 	g.statement = ""
-	if len(statement) <= maxStatement && isUnfinished(statement, g.statementAt) {
-		g.statement = statement
+	if len(statement) > maxStatement {
+		return
+	}
+	if unfinished, plain := isUnfinished(statement, g.statementAt); unfinished {
+		g.statement, g.withoutRemarks = statement, plain
 	}
 }
 
 // isNewCommand reports whether a line at this prompt starts a new command. A shell that waits for the rest of one
 // shows another prompt, such as "> ".
 func (g *CommandGuard) isNewCommand(prompt string) bool {
-	return mainPrompt.MatchString(prompt) || strings.Trim(prompt, "> ") != "" && prompt == g.statementAt
+	return mainPrompt.MatchString(prompt) || strings.Trim(prompt, "> ") != "" && prompt == g.statementAt && !restOfCommand.MatchString(prompt)
 }
 
 const maxStatement = 8 << 10
@@ -356,22 +383,29 @@ var (
 	sqlCall      = regexp.MustCompile(`(?i)^\s*(call|exec|with)\b`) // the names of shell commands too
 )
 
-// isUnfinished reports whether a shell or a database client would wait for more: a quotation mark is still open,
-// or a line of SQL has no semicolon yet. The prompt tells which of them it is, if it is known.
-func isUnfinished(text, prompt string) bool {
+// isUnfinished reports whether a shell or a database client would wait for more: a quotation mark is still open, the line ends in a pipe or
+// "&&", or a line of SQL has no semicolon yet. The prompt tells which of them it is, if it is known. It also returns the text without
+// remarks, because the shell does not see them.
+func isUnfinished(text, prompt string) (unfinished bool, plain string) {
 	inShell := mainPrompt.MatchString(prompt)
 	comments := prompt == "" || inShell
-	comment, last := false, ' '
+	comment, last, operator := false, ' ', ""
+	var kept strings.Builder
 	var quote rune
 	escaped := false
 	for _, r := range text {
 		before := last
 		last = r
+		if comment = comment && r != '\n' || !comment && comments && r == '#' && quote == 0 && !escaped && unicode.IsSpace(before); comment {
+			continue // an apostrophe in a remark is only that, and a pipe before it still waits for the next line
+		}
+		kept.WriteRune(r)
 		switch {
-		case comment:
-			comment = r != '\n'
-		case comments && r == '#' && quote == 0 && unicode.IsSpace(before):
-			comment = true // an apostrophe in a comment is only that
+		case comments && quote == 0 && !escaped && (r == '|' || r == '&'):
+			operator += string(r)
+			continue
+		case unicode.IsSpace(r) && !escaped && quote == 0:
+			continue
 		case escaped:
 			escaped = false
 		case r == '\\' && quote != '\'':
@@ -383,16 +417,17 @@ func isUnfinished(text, prompt string) bool {
 		case r == '\'' || r == '"' || r == '`':
 			quote = r
 		}
+		operator = ""
 	}
 	isSQL := !inShell && (sqlStatement.MatchString(text) || prompt != "" && sqlCall.MatchString(text))
-	return quote != 0 || isSQL && !strings.HasSuffix(strings.TrimSpace(text), ";")
+	waits := operator == "|" || operator == "||" || operator == "|&" || operator == "&&"
+	return quote != 0 || waits || isSQL && !strings.HasSuffix(strings.TrimSpace(text), ";"), kept.String()
 }
 
 // judgeAcrossLines finds a rule that matches a line together with the ones before it, as in a statement that is
 // typed over several lines. Lines stay separate, so ".*" in a rule does not reach from one to the next.
 func (g *CommandGuard) judgeAcrossLines(line string, rules []pam.CommandPolicy) (v verdict) {
-	before := g.statement
-	if before == "" {
+	if g.statement == "" {
 		return v
 	}
 	for _, rule := range rules {
@@ -403,13 +438,15 @@ func (g *CommandGuard) judgeAcrossLines(line string, rules []pam.CommandPolicy) 
 		if err != nil {
 			continue
 		}
-		for _, match := range re.FindAllStringIndex(before+line, -1) {
-			if match[0] < len(before)-1 && match[1] > len(before) {
-				found := verdict{flagged: true, kill: rule.Action == pam.PolicyActionKill, ruleID: rule.Name, reason: rule.Reason}
-				if found.kill {
-					return found
+		for _, before := range []string{g.statement, g.withoutRemarks} {
+			for _, match := range re.FindAllStringIndex(before+line, -1) {
+				if match[0] < len(before)-1 && match[1] > len(before) {
+					found := verdict{flagged: true, kill: rule.Action == pam.PolicyActionKill, ruleID: rule.Name, reason: rule.Reason}
+					if found.kill {
+						return found
+					}
+					v = found
 				}
-				v = found
 			}
 		}
 	}
@@ -460,7 +497,8 @@ type logEntry struct {
 	verdict  verdict
 	elapsed  float64
 	entered  time.Time
-	early    int // the number that the parser gave the line, if it cannot say yet whether it is a secret
+	ran      bool // the shell has run it already
+	early    int  // the number that the parser gave the line, if it cannot say yet whether it is a secret
 }
 
 // enqueue logs a command, as soon as it is clear what it is, and reports whether a rule stopped it.
@@ -526,7 +564,7 @@ func (g *CommandGuard) write(entry logEntry) error {
 		events = nil
 	}
 	if err := g.pam.RecordCommand(context.Background(), g.identity.SessionID, entry.seq, entry.elapsed, command, entry.redacted, v.flagged, v.reason, events...); err != nil {
-		if entry.early == 0 { // one that was typed early can have run, so the evidence must not look complete
+		if entry.early == 0 && !entry.ran { // one that was typed early can have run, so the evidence must not look complete
 			g.unsaved++
 		}
 		return err

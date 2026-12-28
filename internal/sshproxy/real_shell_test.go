@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,8 +36,9 @@ type realShell struct {
 	stdin  io.Writer
 	mu     sync.Mutex
 	output bytes.Buffer
-	held   time.Time  // until then nothing that the shell writes arrives, as on a busy host
-	pieces *rand.Rand // if set, it arrives in pieces, with pauses of random length
+	lag    atomic.Int64 // how late everything arrives, as over a long line
+	held   time.Time    // until then nothing that the shell writes arrives, as on a busy host
+	pieces *rand.Rand   // if set, it arrives in pieces, with pauses of random length
 }
 
 func startRealShell(t *testing.T, shell string, args ...string) *realShell {
@@ -105,7 +107,31 @@ pty.spawn(sys.argv[1:])`
 	cmd.Dir = dir
 	cmd.Env = []string{"TERM=xterm-256color", "HOME=" + dir, "PATH=" + testPath(), "PS1=ready$ ", "PROMPT=ready$ ", "LC_ALL=en_US.UTF-8", "LESSHISTFILE=-", "HISTFILE=", "TMPDIR=" + os.TempDir()}
 	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
+	direct, _ := cmd.StdoutPipe()
+	stdout, late := io.Pipe()
+	type part struct {
+		at   time.Time
+		data []byte
+	}
+	parts := make(chan part, 10000)
+	go func() {
+		defer close(parts)
+		for {
+			buf := make([]byte, 4096)
+			n, err := direct.Read(buf)
+			parts <- part{time.Now(), buf[:n]}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer late.Close()
+		for p := range parts {
+			time.Sleep(time.Until(p.at.Add(time.Duration(r.lag.Load()))))
+			_, _ = late.Write(p.data)
+		}
+	}()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

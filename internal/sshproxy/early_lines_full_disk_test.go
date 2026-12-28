@@ -106,7 +106,8 @@ func earlyLinesOnAFullDisk(t *testing.T, start func(t *testing.T, n *nativeSSH, 
 	ran, _ := os.ReadDir(dir)
 	all, _ := n.pam.ListSessions(t.Context(), nil, "")
 	t.Logf("%d of 8 ran, the log has %q, session: %s, %s, %d commands\n%q", len(ran), n.commandsOf(all[0]), all[0].Status, all[0].TerminationReason, all[0].CommandCount, shown)
-	if all[0].Status != pam.SessionKilled || all[0].CommandCount <= len(n.commandsOf(all[0])) {
+	logged := len(n.commandsOf(all[0]))
+	if missing := len(ran) - (logged - 1); all[0].Status != pam.SessionKilled || missing > 0 && all[0].CommandCount <= logged { // the first is "sleep 4"
 		t.Errorf("the session has the status %s, and does not say that commands are missing", all[0].Status)
 	}
 	if len(ran) > 3 { // the first one is only logged once its prompt is there

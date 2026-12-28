@@ -23,6 +23,10 @@ type ExtractedCommand struct {
 	hints []string
 	// prompt is what was to the left of the line, if that is known.
 	prompt string
+	// indent is the space at the start of the line, which the other fields can lack. It matters if the line goes on with the one before.
+	indent string
+	// follows is set for a line that the same shell got in one piece with the line before.
+	follows bool
 	// unread is set if neither the keys nor the screen say what the line was.
 	unread bool
 	// checkOnly is set for a key that might run the line. The rules apply, but it is not logged yet.
@@ -1107,8 +1111,10 @@ func (p *CommandParser) pastedKey(r rune) []ExtractedCommand {
 	if !isEnter(r) {
 		return nil
 	}
-	line := strings.TrimSpace(string(p.line.text[min(p.pasted, len(p.line.text)):]))
-	c := ExtractedCommand{Command: line, checkOnly: true, continues: true} // the shell asked for a command, so it is not a secret
+	line := string(p.line.text[min(p.pasted, len(p.line.text)):])
+	indent := indentOf(line)
+	line = strings.TrimSpace(line)
+	c := ExtractedCommand{Command: line, indent: indent, checkOnly: true, continues: true, follows: p.pasted > 0 && !p.prompt.severalRows} // the shell asked for a command, so it is not a secret
 	if p.pasted == 0 && p.prompt.known {
 		c.prompt = p.prompt.before // it says whether the text goes on with an earlier line
 	}
@@ -2090,6 +2096,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	}
 	trimmed := p.line.trimmed
 	started, keys, exact, unsure, typed := p.started, string(p.line.keys), p.line.exact, p.line.unsure, p.line.String()
+	indent := indentOf(string(p.line.text)) // String leaves it out
 	shown, isShown, ahead := p.shown(), p.lineIsShown(), p.isBeforePrompt()
 	if ahead || p.isNotShownAgain() {
 		p.noEditorAt, p.noEditor = promptKey(p.prompts.last), true
@@ -2136,11 +2143,11 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		at = prompt.before
 	}
 	one := func(command string, also ...string) []ExtractedCommand {
-		return []ExtractedCommand{{Command: command, also: also, prompt: at}}
+		return []ExtractedCommand{{Command: command, also: also, prompt: at, indent: indent}}
 	}
 	hidden := func(text string, unread bool) []ExtractedCommand {
 		p.line.forget()
-		return []ExtractedCommand{{Command: text, Redacted: true, also: []string{typed}, hints: []string{shown.text}, unread: unread}}
+		return []ExtractedCommand{{Command: text, Redacted: true, also: []string{typed}, hints: []string{shown.text}, unread: unread, indent: indent}}
 	}
 	if !started || keys == "" {
 		return nil
@@ -2153,6 +2160,9 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		commands[0].exposed = isShown && typed != "" || !exact && shown.text != "" && !isMask(shown.text)
 		return commands
 	}
+	if inEditor && p.panes && prompt.onText && typed != "" { // the host may have been late to show the line before, at the prompt of a shell
+		return []ExtractedCommand{{Command: unreadInput, hints: []string{typed}, unread: true, onlyIfFlagged: true}}
+	}
 	if inEditor {
 		// An editor or a pager. Its lines are not commands, except those that it runs itself.
 		if exact && shown.cursorLine == typed && isEditorCommand(typed) {
@@ -2160,7 +2170,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		}
 		if mayBeShell && !p.reported { // in tmux, with a prompt that nobody has used before
 			p.reported = true
-			return []ExtractedCommand{{Command: unreadInput, also: []string{typed}, unread: true}}
+			return []ExtractedCommand{{Command: unreadInput, also: []string{typed}, unread: true, indent: indent}}
 		}
 		if mayBeShell { // the log has said it once, but the rules have to see every line
 			return []ExtractedCommand{{Command: unreadInput, hints: []string{typed}, unread: true, onlyIfFlagged: true}}
@@ -2185,8 +2195,9 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	case exact && isShown && strings.Contains(typed, "\n"): // pasted, so all of it runs now
 		var lines []ExtractedCommand
 		for _, line := range strings.Split(typed, "\n") {
+			indent := indentOf(line)
 			if line = strings.TrimSpace(line); line != "" {
-				lines = append(lines, ExtractedCommand{Command: line})
+				lines = append(lines, ExtractedCommand{Command: line, indent: indent, follows: len(lines) > 0})
 			}
 		}
 		if len(lines) > 0 {
@@ -2218,7 +2229,7 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 			return one(shown.text, typed)
 		}
 		// The rest of the line on the screen may be anything, so it is checked but not logged.
-		return []ExtractedCommand{{Command: unreadInput, also: []string{typed}, hints: []string{shown.text}, unread: true}}
+		return []ExtractedCommand{{Command: unreadInput, also: []string{typed}, hints: []string{shown.text}, unread: true, indent: indent}}
 	case shown.text == "" || isMask(shown.text):
 		if typed == "" && !exact && shown.old != "" {
 			return []ExtractedCommand{{Command: unreadInput, hints: aside, unread: true, onlyIfFlagged: true}}
@@ -2241,8 +2252,9 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 	case !exact && wasPasted: // and then edited
 		var lines []ExtractedCommand
 		for _, line := range strings.Split(shown.text, "\n") {
+			indent := indentOf(line)
 			if line = strings.TrimSpace(line); line != "" {
-				lines = append(lines, ExtractedCommand{Command: line})
+				lines = append(lines, ExtractedCommand{Command: line, indent: indent, follows: len(lines) > 0})
 			}
 		}
 		if len(lines) > 0 {
@@ -2278,6 +2290,11 @@ func (p *CommandParser) enterLine() (commands []ExtractedCommand) {
 		return one(typed, shown.text) // the screen has more in one place, which can be the output of a job in the background
 	}
 	return one(shown.text+mismatchedNote, shown.text, typed)
+}
+
+// indentOf returns the space at the start of a line.
+func indentOf(line string) string {
+	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 }
 
 // isInterrupted reports whether some text is what was typed, with something else in one place in the middle.
