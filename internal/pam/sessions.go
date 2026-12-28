@@ -196,6 +196,7 @@ func notSaved(done string, err error) error {
 
 // SaveEndedSessions saves the ends of sessions that could not be saved when they ended, for example because the disk was full.
 func (s *Service) SaveEndedSessions(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx) // someone who closes the page that asked for it must not cost the end of a session
 	s.unsavedMu.Lock()
 	defer s.unsavedMu.Unlock()
 	for len(s.unsaved) > 0 {

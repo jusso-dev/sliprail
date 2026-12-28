@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,5 +72,48 @@ func TestExecEndsIfALineTypedAheadCannotBeLogged(t *testing.T) {
 				t.Errorf("%s: %s", ses.TerminatedBy, ses.TerminationReason)
 			}
 		})
+	}
+}
+
+// Many requests at once, while the database refuses some of them. The numbers must have no gap and no double, and nothing may hang.
+func TestManyRequestsWhileSomeCannotBeLogged(t *testing.T) {
+	c := newEnv(t, nil, nil).connect()
+	exec := func(sql string) {
+		if _, err := c.st.DB().Exec(sql); err != nil {
+			t.Error(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 60 {
+		wg.Go(func() { c.do("GET", "/api/v1/namespaces/web/pods", nil) })
+	}
+	wg.Go(func() {
+		for range 5 {
+			exec(`CREATE TRIGGER full BEFORE INSERT ON session_commands BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+			time.Sleep(5 * time.Millisecond)
+			exec(`DROP TRIGGER full`)
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("HANGS")
+	}
+	c.do("GET", "/api/v1/namespaces/web/pods", nil)
+	events, err := c.audit.Query(context.Background(), audit.QueryFilter{Action: "session.command", SessionID: c.config.SessionID, Limit: 100}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, ev := range events {
+		if n := ev.Details["seq"]; n != float64(i+1) {
+			t.Errorf("event %d has the number %v", i+1, n)
+		}
+	}
+	t.Logf("%d logged, %d sent", len(events), c.cluster.count())
+	if len(events) != c.cluster.count() {
+		t.Errorf("%d logged, %d sent", len(events), c.cluster.count())
 	}
 }

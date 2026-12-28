@@ -99,3 +99,38 @@ func TestEndedSessionIsNotKilledLater(t *testing.T) {
 		}
 	}
 }
+
+// The disk is full when a session ends. Someone opens the list of sessions and closes the page again, so the context of the request is
+// cancelled. The end of the session must still be saved later.
+func TestAClosedPageLosesNoEnd(t *testing.T) {
+	ctx := context.Background()
+	for name, full := range map[string]bool{"disk still full": true, "space again": false} {
+		t.Run(name, func(t *testing.T) {
+			s, _, _, run := lateEndService(t)
+			for _, id := range []string{"s1", "s2"} {
+				if _, err := s.CreateSession(ctx, PAMSession{ID: id, GrantID: "g", TargetID: "t", Protocol: ProtocolSSH, UserID: "u"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run(`CREATE TRIGGER full BEFORE UPDATE ON pam_sessions BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+			for _, id := range []string{"s1", "s2"} {
+				_ = s.FinalizeSession(ctx, id, SessionEnded, "x.cast", "abc", 5, 4, "", "")
+			}
+			if !full {
+				run(`DROP TRIGGER full`)
+			}
+			closed, cancel := context.WithCancel(ctx)
+			cancel()
+			_, _, _ = s.ExpireStaleGrants(closed) // GET /api/v1/sessions
+			if full {
+				run(`DROP TRIGGER full`)
+			}
+			s.SaveEndedSessions(ctx) // the reaper
+			for _, id := range []string{"s1", "s2"} {
+				if ses, _ := s.GetSession(ctx, id); ses.Status != SessionEnded || ses.RecordingSHA256 != "abc" {
+					t.Errorf("LOST: %s is %s, hash %q", id, ses.Status, ses.RecordingSHA256)
+				}
+			}
+		})
+	}
+}
