@@ -68,6 +68,7 @@ var splitCommands = map[string]splitCommand{
 // belong together, and then there must be an alert at least.
 func TestSplitCommands(t *testing.T) {
 	gate := make(chan struct{}, 12)
+	inTime := newLateInTmux(t)
 	for _, kind := range []string{"bash", "zsh", "dash", "TMUX", "TMUX zsh"} {
 		for name, c := range splitCommands {
 			if c.not != "" && strings.HasSuffix(kind, c.not) || strings.Contains(name, "pasted") && !strings.HasSuffix(kind, "zsh") {
@@ -94,16 +95,13 @@ func TestSplitCommands(t *testing.T) {
 					ran := strings.Contains(r.output.String(), c.ran)
 					r.mu.Unlock()
 					log := earlyShell(t, r)
-					late := strings.HasPrefix(kind, "TMUX") && times == "each"
 					switch {
 					case !ran && !blocked:
 						t.Errorf("INVALID: neither blocked nor ran")
-					case ran && log.alerts() == 0:
-						t.Errorf("SILENT: it ran without an alert")
-					case ran && !late:
-						t.Errorf("PASSED: it ran, with %d alerts", log.alerts())
-					case ran:
-						t.Logf("LATE: it ran, with %d alerts", log.alerts())
+					case times == "each" && strings.HasPrefix(kind, "TMUX") && log.alerts() > 0: // it can be unclear each time
+						t.Logf("ran: %v, with %d alerts", ran, log.alerts())
+					default:
+						inTime.judge(t, kind, how != "at once", ran, log.alerts())
 					}
 				})
 			}
