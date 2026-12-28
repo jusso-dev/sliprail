@@ -60,19 +60,27 @@ func (l *Logger) logWaiting() {
 	}
 	for {
 		time.Sleep(every)
-		for {
-			w.mu.Lock()
-			_, err := l.Record(context.Background(), w.entries[0])
-			if store.CannotWrite(err) {
-				w.mu.Unlock()
-				break
-			}
-			w.entries = w.entries[1:]
-			left := len(w.entries)
-			w.mu.Unlock()
-			if left == 0 {
-				return
-			}
+		if l.LogWaiting() == 0 {
+			return
 		}
+	}
+}
+
+// LogWaiting logs what RecordAfterwards could not log yet, and returns how many events still wait. A server that stops calls it once more.
+func (l *Logger) LogWaiting() (left int) {
+	w := &l.waiting
+	for {
+		w.mu.Lock()
+		if len(w.entries) == 0 {
+			w.mu.Unlock()
+			return 0
+		}
+		_, err := l.Record(context.Background(), w.entries[0])
+		if store.CannotWrite(err) {
+			defer w.mu.Unlock()
+			return len(w.entries)
+		}
+		w.entries = w.entries[1:]
+		w.mu.Unlock()
 	}
 }

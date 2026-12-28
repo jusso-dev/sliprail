@@ -153,7 +153,8 @@ func (s *Service) PruneRecordings(ctx context.Context, olderThanDays int, dryRun
 			continue
 		}
 		if _, updErr := s.db.ExecContext(ctx, `UPDATE pam_sessions SET recording_path = '', recording_key = '' WHERE id = ?`, c.id); updErr != nil {
-			return res, fmt.Errorf("clear recording_path for session %s: %w", c.id, updErr)
+			problems = append(problems, fmt.Errorf("clear recording_path for session %s: %w", c.id, updErr))
+			break // the log must still say what was deleted before
 		}
 		res.PrunedSessions++
 		res.BytesReclaimed += fileSize

@@ -87,6 +87,7 @@ func (s *Service) EnableFreeze(ctx context.Context, actor *auth.User, clientIP, 
 
 	killed := 0
 	if killActiveSessions {
+		s.SaveEndedSessions(ctx) // or they would count as killed
 		killReason := "Emergency access freeze: " + reason
 		var activeSessionIDs []string
 		if s.certRevokeHook != nil {

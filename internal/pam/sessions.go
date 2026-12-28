@@ -194,8 +194,8 @@ func notSaved(done string, err error) error {
 	return fmt.Errorf("this could not be saved: %w. %s", err, done)
 }
 
-// saveEndedSessions saves the ends of sessions that could not be saved when they ended, for example because the disk was full.
-func (s *Service) saveEndedSessions(ctx context.Context) {
+// SaveEndedSessions saves the ends of sessions that could not be saved when they ended, for example because the disk was full.
+func (s *Service) SaveEndedSessions(ctx context.Context) {
 	s.unsavedMu.Lock()
 	defer s.unsavedMu.Unlock()
 	for len(s.unsaved) > 0 {
@@ -631,6 +631,7 @@ func (s *Service) KillSession(ctx context.Context, actor *auth.User, clientIP, s
 	if actor == nil || !actor.CanKillSessions() {
 		return PAMSession{}, ErrForbidden
 	}
+	s.SaveEndedSessions(ctx)
 	ses, err := s.GetSession(ctx, sessionID)
 	if err != nil {
 		return PAMSession{}, err
@@ -699,6 +700,7 @@ func (s *Service) KillSession(ctx context.Context, actor *auth.User, clientIP, s
 
 // ExpireStaleGrants transitions expired approved grants to 'expired' and kills any expired active sessions.
 func (s *Service) ExpireStaleGrants(ctx context.Context) (expiredGrants int, expiredSessions int, err error) {
+	s.SaveEndedSessions(ctx) // first, or the log says that a session expired which had ended before
 	nowStr := store.FormatTime(s.nowUTC())
 
 	// 1. Find expired approved grants.
@@ -1281,7 +1283,6 @@ func (s *Service) StartReaper(ctx context.Context, interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.saveEndedSessions(ctx)
 				_, _, _ = s.ExpireStaleGrants(ctx)
 			}
 		}

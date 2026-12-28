@@ -56,12 +56,12 @@ func TestSessionsThatEndWhileTheDiskIsFull(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	s.nowFn = func() time.Time { return ended.Add(time.Hour) }
-	s.saveEndedSessions(ctx)
+	s.SaveEndedSessions(ctx)
 	if ses, _ := s.GetSession(ctx, "s1"); ses.Status != SessionActive {
 		t.Fatalf("INVALID: %+v", ses)
 	}
 	run(`DROP TRIGGER full1`)
-	s.saveEndedSessions(ctx)
+	s.SaveEndedSessions(ctx)
 	ses, err := s.GetSession(ctx, "s1")
 	if err != nil || ses.Status != SessionKilled || ses.EndedAt != store.FormatTime(ended) || ses.TerminatedBy != "system:policy" || ses.CommandCount != 4 || ses.RecordingSHA256 != "abc" {
 		t.Errorf("%+v, %v", ses, err)

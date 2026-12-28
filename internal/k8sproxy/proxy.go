@@ -75,7 +75,7 @@ type session struct {
 	mu          sync.Mutex
 	clusterAuth []byte // vaulted service account token, wiped when the session ends
 	commands    int
-	unsaved     int // requests that could not be logged, so they were not sent
+	saving      sync.Mutex // held from when a request gets its number until it is logged, so that the numbers have no gaps
 	idleTimer   *time.Timer
 	ended       bool
 	execFailed  execFailure
@@ -283,7 +283,7 @@ func (s *Service) end(ses *session, status pam.SessionStatus, by, reason string)
 	}
 	vault.ZeroBytes(ses.clusterAuth)
 	ses.clusterAuth = nil
-	commands := ses.commands - ses.unsaved
+	commands := ses.commands
 	ses.mu.Unlock()
 
 	ses.cancel()
@@ -371,8 +371,14 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 
+	if !info.discovery {
+		ses.saving.Lock()
+	}
 	clusterAuth, seq, ok := ses.begin(!info.discovery)
 	if !ok {
+		if !info.discovery {
+			ses.saving.Unlock()
+		}
 		writeStatus(w, http.StatusUnauthorized, "Unauthorized", "this Sliprail session has ended; request a new one")
 		return
 	}
@@ -387,11 +393,15 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 			events = append(events, ses.event(clientIP, audit.Entry{Action: "session.command_flagged", Outcome: "success", Severity: "high", Reason: alert,
 				Details: map[string]any{"command": command, "verb": info.verb, "path": decoded}}))
 		}
-		if err := s.pam.RecordCommand(r.Context(), ses.id, seq, time.Since(ses.started).Seconds(), info.String(), false, alert != "", alert, events...); err != nil {
-			log.Printf("kubernetes proxy: session %s: %v", ses.id, err)
+		err := s.pam.RecordCommand(r.Context(), ses.id, seq, time.Since(ses.started).Seconds(), info.String(), false, alert != "", alert, events...)
+		if err != nil { // it is not sent, so the next one gets its number
 			ses.mu.Lock()
-			ses.unsaved++
+			ses.commands--
 			ses.mu.Unlock()
+		}
+		ses.saving.Unlock()
+		if err != nil {
+			log.Printf("kubernetes proxy: session %s: %v", ses.id, err)
 			message := "Sliprail could not record this request, so it was not sent"
 			if store.DiskFull(err) {
 				message += ". " + store.DiskFullMessage

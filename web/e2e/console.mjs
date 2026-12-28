@@ -334,7 +334,13 @@ test('no page breaks WCAG 2.2 AA', async () => {
   const problems = [];
   const check = async (address, open, part = 'html') => {
     const page = await context.newPage();
-    await page.goto(address.startsWith('/') ? url + address : `${url}/?tab=${address}`);
+    // WebKit on GitHub sometimes needs more than 10 seconds here. Until it is clear why, say what it waits for.
+    const waiting = new Set();
+    page.on('request', (r) => waiting.add(r));
+    for (const done of ['requestfinished', 'requestfailed']) page.on(done, (r) => waiting.delete(r));
+    const slow = setTimeout(() => console.log(`SLOW after 5 s: ${address}, waits for ${[...waiting].map((r) => r.url()).join(' ') || 'nothing'}`), 5000);
+    await page.goto(address.startsWith('/') ? url + address : `${url}/?tab=${address}`, { timeout: 40_000 });
+    clearTimeout(slow);
     await page.getByRole('heading', { level: 1 }).first().waitFor();
     if (open) await open(page);
     await page.waitForTimeout(400);

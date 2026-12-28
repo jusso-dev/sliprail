@@ -228,6 +228,12 @@ func runServe(args []string) int {
 	credBroker := broker.NewBroker(st, cipher, auditLog, kvProvider, keyringProvider)
 	pamSvc := pam.NewService(st, auditLog, cfg.AllowSelfApproval, vaultKey)
 	pamSvc.SetPendingRequestTTL(cfg.PendingRequestTTL)
+	defer func() { // what could not be saved because the disk was full
+		pamSvc.SaveEndedSessions(context.Background())
+		if left := auditLog.LogWaiting(); left > 0 {
+			log.Printf("audit: %d events about sessions that have ended are lost, because the disk is full", left)
+		}
+	}()
 	pamSvc.SetRecordingsDir(cfg.RecordingsDir)
 	pamSvc.EncryptRecordings(cfg.EncryptRecordings)
 	if err := pamSvc.SetTicketPattern(cfg.TicketPattern); err != nil {

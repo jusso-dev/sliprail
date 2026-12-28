@@ -1081,6 +1081,9 @@ func (g *Gateway) proxyBastionSessionChannel(
 		SessionID: sessionID, GrantID: grant.ID, ClientIP: clientIP,
 		Details: map[string]any{"client_mode": clientMode},
 	}, target.EAMTier)
+	guard.OnFailure(func() {
+		terminate(pam.SessionKilled, "system:policy", "Commands could not be checked and logged, so the session was ended")
+	})
 	guard.Resize(cols, rows)
 
 	// Forward window resize events to upstream PTY.

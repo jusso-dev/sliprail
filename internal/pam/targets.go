@@ -159,7 +159,7 @@ type Service struct {
 	encryptRecordings bool
 
 	unsavedMu sync.Mutex
-	unsaved   []func(context.Context) error // ends of sessions, see saveEndedSessions
+	unsaved   []func(context.Context) error // ends of sessions, see SaveEndedSessions
 }
 
 // SetRecordingsDir configures the canonical recording storage root enforced during retention pruning

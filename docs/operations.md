@@ -148,7 +148,7 @@ When less than 2 GB is left, administrators see that on every page of the consol
 Sliprail does not let anyone work without a record. When it cannot write any more, open sessions end, and nobody can sign in, request access, or connect. A freeze cannot be saved either, but it still ends open sessions if you ask it to. People read that the disk of the server is full.
 
 1. Free some space. The recordings usually take the most. Move other files away first. If that is not enough, delete old recordings with [`sliprail prune-recordings`](cli.md#maintain-the-server), as far as your retention rules allow. It needs a little space to log what it deletes.
-2. Leave the server running. It then logs the sessions that ended in the meantime by itself, each with the time when that happened (`happened_at`). If it stops first, it marks them as failed when it starts again.
+2. Leave the server running. It then logs the sessions that ended in the meantime by itself, each with the time when that happened (`happened_at`). If it stops while the disk is still full, it marks them as failed when it starts again.
 3. Check that `/readyz` answers with 200, and run `sliprail doctor`.
 
 ## Regular jobs

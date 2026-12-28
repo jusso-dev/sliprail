@@ -834,6 +834,9 @@ func (g *Gateway) handleSSHWebSocket(w http.ResponseWriter, r *http.Request) {
 		ActorID: user.ID, ActorEmail: user.Email, ActorRole: string(user.Role), TargetID: target.ID, TargetName: target.Name,
 		SessionID: sessionID, GrantID: grant.ID, ClientIP: clientIP,
 	}, target.EAMTier)
+	guard.OnFailure(func() {
+		terminate(pam.SessionKilled, "system:policy", "Commands could not be checked and logged, so the session was ended")
+	})
 	guard.Resize(cols, rows)
 
 	var (

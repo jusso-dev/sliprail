@@ -36,6 +36,7 @@ type CommandGuard struct {
 	hidden  int        // how many lines in a row the log could not show
 	quiet   int        // how many of the lines in a row that it left out call for an alert
 	failed  error      // a problem with writing to the log that Input has not reported yet
+	onFail  func()     // see OnFailure
 	ended   bool       // Finish was called
 	timer   bool       // flush will run
 
@@ -63,6 +64,21 @@ func NewCommandGuard(pamSvc *pam.Service, auditLog *audit.Logger, recorder *Reco
 	return &CommandGuard{pam: pamSvc, audit: auditLog, recorder: recorder, identity: identity, tier: targetTier, parser: NewCommandParser()}
 }
 
+// OnFailure sets what ends the session if a line cannot be logged while nobody types. Lines that were typed early have their Enter by
+// then, so the host would run the rest of them too.
+func (g *CommandGuard) OnFailure(end func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.onFail = end
+}
+
+func (g *CommandGuard) reportFailure() {
+	if g.failed != nil && g.onFail != nil {
+		go g.onFail() // it can wait for something that waits for the guard
+		g.onFail = nil
+	}
+}
+
 // ObserveOutput lets the guard notice password prompts, so that what is typed next is not logged.
 func (g *CommandGuard) ObserveOutput(data []byte) {
 	g.parser.ObserveOutput(data) // has a lock of its own, because Input waits for output
@@ -73,6 +89,7 @@ func (g *CommandGuard) ObserveOutput(data []byte) {
 	if commands, any := g.parser.news(); any {
 		_, err := g.checkAll(commands)
 		g.failed = errors.Join(g.failed, err, g.writeQueue(false))
+		g.reportFailure()
 	}
 }
 
@@ -85,6 +102,7 @@ func (g *CommandGuard) flush() {
 		return
 	}
 	g.failed = errors.Join(g.failed, g.writeQueue(false))
+	g.reportFailure()
 	if g.timer = len(g.queue) > 0; g.timer {
 		time.AfterFunc(flushEvery, g.flush)
 	}
@@ -115,6 +133,7 @@ var ErrNotSent = errors.New("could not send to the host")
 func (g *CommandGuard) Input(data []byte, send func([]byte) error) (*BlockedCommand, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.reportFailure() // of a line from before, which these keys do not say
 	if err := errors.Join(g.failed, g.writeQueue(false)); err != nil {
 		return nil, err
 	}
@@ -494,7 +513,9 @@ func (g *CommandGuard) write(entry logEntry) error {
 		events = nil
 	}
 	if err := g.pam.RecordCommand(context.Background(), g.identity.SessionID, entry.seq, entry.elapsed, command, entry.redacted, v.flagged, v.reason, events...); err != nil {
-		g.unsaved++
+		if entry.early == 0 { // one that was typed early can have run, so the evidence must not look complete
+			g.unsaved++
+		}
 		return err
 	}
 	if !v.flagged {

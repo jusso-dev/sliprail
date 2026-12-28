@@ -150,6 +150,9 @@ func (s *Service) handleExec(w http.ResponseWriter, r *http.Request, ses *sessio
 	defer e.cancel()
 	e.clusterCtx, e.cutCluster = context.WithCancel(e.ctx)
 	defer e.cutCluster()
+	e.guard.OnFailure(func() {
+		e.end(pam.SessionKilled, "system:policy", "Commands could not be checked and logged, so the session was ended")
+	})
 	e.lastInput.Store(time.Now().UnixNano())
 	e.record("session.started", "", map[string]any{"command": pam.PrintableCommand(info.String()), "terminal": e.terminal, "parent_session_id": ses.id})
 	s.registry.RegisterObservable(meta, e.broadcaster, func(by, reason string, expired bool) {
