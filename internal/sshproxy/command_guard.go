@@ -40,9 +40,6 @@ type CommandGuard struct {
 	ended   bool       // Finish was called
 	timer   bool       // flush will run
 
-	endRow  int // where the cursor was when atEndOfInput was called before, and what was to the left of it
-	endText string
-
 	unfinished     string // earlier lines of a command that continues
 	late           bool   // the screen never showed the last of them, so the next line can seem to be at the prompt before it
 	statement      string // the lines so far of a statement that is not finished
@@ -626,18 +623,9 @@ func (g *CommandGuard) atEndOfInput() (now endScreen) {
 	if keys := string(p.line.keys); !typed && strings.Contains(keys, "^U") && strings.Trim(keys, "^DU") == "" {
 		p.line.reset() // only endOfInput typed here. Otherwise the next Ctrl-D looks as if it could run a line that nobody knows.
 	}
+	text := p.screen.upToCursor()
 	now.lineOpen = typed && (p.shown().known && p.lineIsShown() && p.isAnswering() || p.isBehindPrompt() || p.shellWaits())
 	// Nobody types "yes" or a number as a command, so a shell that is still starting does not have to get it whole.
-	// After Ctrl-D, some shells list files and show the line again below them. Then an editor has the line, whatever the prompt looks like.
-	row, text := p.screen.cursorRow(), p.screen.upToCursor()
-	if typed && !now.lineOpen && !p.screen.fullScreen && !p.sensitive && text == g.endText && row > g.endRow {
-		// A question that is asked again can end in the same letter or word, as in "Delete it? Y/n" or "Wipe the host > web-02". So there must
-		// be a prompt to the left, and the line must have more than one word. Otherwise the session waits for the idle limit instead.
-		line := strings.TrimSpace(p.line.String())
-		left, same := cutLine(text, []rune(squeeze(line)))
-		now.lineOpen = same && looksLikePrompt(left) && strings.ContainsFunc(line, unicode.IsSpace)
-	}
-	g.endRow, g.endText = row, text
 	answer := visibleQuestion.MatchString(p.prompt.before) || strings.TrimSpace(p.prompt.before) == "" && earlyAnswer.MatchString(p.line.String())
 	now.atPrompt = typed && (looksLikePrompt(text) || answer)
 	now.program = p.screen.fullScreen || p.screen.showsPaneStatus() // tmux can do without the second screen
@@ -645,6 +633,22 @@ func (g *CommandGuard) atEndOfInput() (now endScreen) {
 		now.marks = len(text) - len(left)
 	}
 	return now
+}
+
+// closingWord matches what ends a command of several lines, or the shell.
+var closingWord = regexp.MustCompile(`^(done|fi|esac|end|endif|endsw|[})]|EO[A-Z]+|END|exit|logout)[;&]?$`)
+
+// endsInCommand reports whether the line that was typed last can only be a command: it has several words or a path, or it ends a command of
+// several lines. If a script ends there without a line break, the line gets one at once, as if the script had it. Whoever reads the line
+// then gets both, the same as with ssh alone. A single word, a number or a few letters can also be keys for a program that asks something,
+// and then Enter would answer its next question.
+func (g *CommandGuard) endsInCommand() bool {
+	p := g.parser
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	line := strings.TrimSpace(p.line.String())
+	return p.started && !p.screen.fullScreen && !p.screen.showsPaneStatus() &&
+		(strings.ContainsFunc(line, unicode.IsSpace) || strings.Contains(line, "/") || closingWord.MatchString(line))
 }
 
 // shellWaits reports whether a shell waits at its prompt, with nothing after it. A shell without a line editor has got the line, but does

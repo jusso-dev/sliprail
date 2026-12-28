@@ -3,6 +3,8 @@ package sshproxy
 import (
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // inputEndQuiet is how long the host must be silent before Sliprail tells it that nothing more will be typed.
@@ -24,8 +26,8 @@ type endScreen struct {
 }
 
 // endOfInput finishes a session whose client has nothing more to type, as in ssh host < script. What it typed still runs. The host
-// has a terminal, which does not know the end of a file. So once the host is quiet, this types Ctrl-D as a person would, and Enter
-// first if the last line has no end. It does so again after more output, because a program can have taken the first one. It returns
+// has a terminal, which does not know the end of a file. So once the host is quiet, this types Ctrl-D as a person would. With lineOpen,
+// the last line has no end and is not clearly a command (see endsInCommand). If it still stands there, it gets Enter first. It does so again after more output, because a program can have taken the first one. It returns
 // when the client or the session has gone. A line that a lost connection has cut short is never run. While a program fills the
 // screen, it types nothing, so such a session lasts until the program ends, or until the idle limit.
 func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int64, screen func() endScreen, lineOpen bool, typeKey func(key byte) bool) {
@@ -73,6 +75,32 @@ func endOfInput(clientGone, sessionDone <-chan struct{}, lastOutput *atomic.Int6
 			sent++
 		}
 		lastKey = time.Now()
+	}
+}
+
+// lastLineIsWhole reports whether a client that has nothing more to type has typed all of its last line, or whether the line was cut short. A
+// line that somebody was still typing must not run. The end of the input also comes if the connection is lost. With a shared connection, as
+// with ControlMaster of OpenSSH, the connection goes on if only the terminal was closed. Then the channel closes. So this waits a moment for
+// that, and then asks on the channel itself, as sshd does to find dead clients. If the client does not answer, neither is known.
+func lastLineIsWhole(client ssh.Channel, clientGone, sessionDone <-chan struct{}) (whole, cut bool) {
+	answered := make(chan bool, 1)
+	pause, limit := time.After(inputEndQuiet), time.After(6*inputEndQuiet)
+	for {
+		select {
+		case <-clientGone:
+			return false, true
+		case <-sessionDone:
+			return false, true
+		case <-pause:
+			go func() {
+				_, err := client.SendRequest("keepalive@openssh.com", true, nil) // any answer will do
+				answered <- err == nil
+			}()
+		case there := <-answered:
+			return there, !there
+		case <-limit:
+			return false, false
+		}
 	}
 }
 

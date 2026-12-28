@@ -75,3 +75,46 @@ func TestSilentCommandInANestedShell(t *testing.T) {
 		}
 	})
 }
+
+// A command prints something now and then, and each time Sliprail types Ctrl-D. The last line has no line break, and must still run once. The
+// log must have it, or say that something is missing.
+func TestLastLineAfterACommandWithOutput(t *testing.T) {
+	const loop = "sh -c 'for i in 1 2 3; do sleep 1.4; echo step $i; done'\n"
+	for name, last := range map[string]string{"two words": "touch FILE", "one word": "FILE"} {
+		t.Run(name, func(t *testing.T) {
+			inEveryShell(t, func(t *testing.T, shell string) {
+				skipSlowBusybox(t, "after a slow one", shell)
+				made := shortFile(t, "") + "-made"
+				last := strings.ReplaceAll(last, "FILE", made)
+				if name == "one word" {
+					last = shortFile(t, "#!/bin/sh\necho x >> "+made+"\n")
+					if err := os.Chmod(last, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				loop := loop
+				if strings.HasPrefix(shell, "fish") { // it waits two seconds for the terminal before each prompt
+					loop = strings.Replace(loop, "1 2 3; do sleep 1.4", "1 2; do sleep 1.1", 1)
+				}
+				out, took, log, alerts := pipeAndLog(t, shell, loop+last)
+				raw, err := os.ReadFile(made)
+				if err != nil || took >= idleLimit-time.Second || strings.Count(string(raw), "x") > 1 {
+					t.Errorf("it ran: %v, %d times, %v:\n%q", err == nil, strings.Count(string(raw), "x"), took, out)
+				}
+				if len(log) < 2 { // the output can have landed in the line, and then the log says that it could not be read
+					t.Errorf("SILENT: the log has %q, and %d alerts", log, alerts)
+				}
+			})
+		})
+	}
+	t.Run("blocked", func(t *testing.T) {
+		inEveryShell(t, func(t *testing.T, shell string) {
+			skipSlowBusybox(t, "after a slow one", shell)
+			made := shortFile(t, "") + "-forbidden"
+			out, _, _, _ := pipeWithRule(t, "forbidden", shell, loop+"touch "+made)
+			if _, err := os.Stat(made); err == nil {
+				t.Errorf("RAN: a rule blocks it\n%q", out)
+			}
+		})
+	})
+}

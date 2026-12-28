@@ -1285,7 +1285,21 @@ func (g *Gateway) proxyBastionSessionChannel(
 				}
 				if readErr != nil {
 					if readErr == io.EOF {
-						endOfInput(clientGone, sessCtx.Done(), &lastOutput, guard.atEndOfInput, lineOpen, func(key byte) bool { return typed([]byte{key}) })
+						whole, cut := true, false
+						if lineOpen {
+							if !waited && guard.endsInCommand() {
+								waitForFirstPrompt([]byte{'\r'}, started, &lastOutput, clientGone, sessCtx.Done())
+							}
+							whole, cut = lastLineIsWhole(clientCh, clientGone, sessCtx.Done())
+						}
+						if whole && lineOpen && guard.endsInCommand() {
+							if lineOpen = false; !typed([]byte{'\r'}) {
+								return
+							}
+						}
+						if !cut {
+							endOfInput(clientGone, sessCtx.Done(), &lastOutput, guard.atEndOfInput, lineOpen, func(key byte) bool { return typed([]byte{key}) })
+						}
 					}
 					closeStdinOnce()
 					_ = upSession.Close()

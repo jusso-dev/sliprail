@@ -35,31 +35,6 @@ func typeAtTheEnd(t *testing.T, guard *CommandGuard, limit time.Duration, answer
 	return keys.String()
 }
 
-// The line arrives before the prompt "> ", which could also be that of a program. tcsh answers Ctrl-D with a list of files, and shows the
-// line again, so it still has the line, and Enter runs it. Without Enter, this goes on until the idle limit.
-func TestLineIsShownAgainAfterCtrlD(t *testing.T) {
-	_, log, guard := guardWithDatabase(t)
-	const line = "echo x >> /tmp/slp1/up"
-	if _, err := guard.Input([]byte(line), func([]byte) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	guard.ObserveOutput([]byte("> " + line))
-	keys := typeAtTheEnd(t, guard, 20*time.Second, func(key byte, count int) (string, bool) {
-		if key == '\r' {
-			return "\r\n> ", true
-		}
-		return "\r\r\nup  \r\r\n> " + line, false
-	})
-	if keys != "\x04\r" {
-		t.Errorf("typed %q, want Ctrl-D and Enter", keys)
-	}
-	guard.Finish()
-	commands, err := log.ListSessionCommands(t.Context(), "s")
-	if err != nil || len(commands) != 1 || !commands[0].Redacted || !commands[0].Flagged { // "> " can also be the prompt of a program
-		t.Errorf("the log has %+v, %v", commands, err)
-	}
-}
-
 // These answers to Ctrl-D do not show that anything still has the line, so Enter must not be typed. It could accept the default of a question.
 func TestLineIsNotShownAgain(t *testing.T) {
 	for name, c := range map[string]struct{ prompt, line, answer string }{
