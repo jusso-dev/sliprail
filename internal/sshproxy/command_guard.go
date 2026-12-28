@@ -250,6 +250,9 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 	for _, reading := range readings {
 		// A line that ends in a backslash continues on the next one.
 		consider(g.judge(g.unfinished+reading, rules))
+		if g.unfinished != "" && c.prompt == "" {
+			consider(g.judge(reading, rules)) // the line before can have been for another program, and must not hide this one
+		}
 		consider(g.judgeAcrossLines(reading, rules))
 	}
 	for _, hint := range c.hints {
@@ -275,6 +278,8 @@ func (g *CommandGuard) checkLine(c ExtractedCommand) (*BlockedCommand, error) {
 			g.statementAt = c.prompt
 		}
 		g.remember(readings[0])
+	} else if len(readings) > 0 {
+		g.unfinished = unfinishedPart(g.unfinished + readings[0]) // the host was too late to show it, but the shell has it all the same
 	}
 	if g.hidden++; !c.Redacted {
 		g.hidden = 0
@@ -314,13 +319,18 @@ func (g *CommandGuard) leaveOut(reason string) verdict {
 // manyLeftOut is how many lines in a row the log may leave out before the alert gets a high severity.
 const manyLeftOut = 16
 
+// unfinishedPart returns what a shell keeps of a line that ends in a backslash, because the command goes on with the next line.
+func unfinishedPart(line string) string {
+	rest, continues := strings.CutSuffix(line, `\`)
+	if !continues || strings.HasSuffix(rest, `\`) || len(rest) > maxScriptLine {
+		return ""
+	}
+	return rest
+}
+
 // remember keeps the lines of a command that is not finished, so that the rules can see all of it.
 func (g *CommandGuard) remember(line string) {
-	joined := g.unfinished + line
-	g.unfinished = ""
-	if rest, continues := strings.CutSuffix(joined, `\`); continues && !strings.HasSuffix(rest, `\`) && len(rest) <= maxScriptLine {
-		g.unfinished = rest
-	}
+	g.unfinished = unfinishedPart(g.unfinished + line)
 	statement := g.statement + line + "\n"
 	g.statement = ""
 	if len(statement) <= maxStatement && isUnfinished(statement, g.statementAt) {
