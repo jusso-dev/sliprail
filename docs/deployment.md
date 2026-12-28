@@ -23,6 +23,14 @@ The console works in current versions of Chrome, Edge, Firefox, and Safari.
 
 Open port 443 to the people who will use Sliprail. Open port 22222 as well if they will use their own SSH client. The Sliprail server needs to reach each target.
 
+Red Hat Enterprise Linux and Fedora block both ports at first. Open them with:
+
+```sh
+sudo firewall-cmd --permanent --add-service=https
+sudo firewall-cmd --permanent --add-port=22222/tcp
+sudo firewall-cmd --reload
+```
+
 ## 1. Create two keys
 
 ```sh
@@ -175,7 +183,7 @@ With systemd:
 
 ```sh
 sudo -u sliprail --preserve-env=SLIPRAIL_RECOVERY_PASSWORD \
-  sliprail --env-file /etc/sliprail/sliprail.env recover-admin --email you@example.com.au
+  /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env recover-admin --email you@example.com.au
 ```
 
 Sign in, select your name and then **Password and MFA** to turn on MFA, and add everyone else under **Users**.
@@ -189,7 +197,7 @@ docker compose exec sliprail sliprail doctor --strict
 With systemd:
 
 ```sh
-sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor --strict
+sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env doctor --strict
 ```
 
 The same checks are under **Compliance** > **Server checks**.
@@ -314,6 +322,8 @@ sudo sshd -t && sudo systemctl reload ssh      # or sshd, on systems other than 
 ```
 
 Before you close your own connection, check that you can still open another one.
+
+**Hosts in FIPS mode** do not accept Ed25519 keys. When you turn on SSH certificates, select **Some of my hosts are in FIPS mode**. Sliprail then uses an ECDSA key, which other hosts accept too. If certificates are on already, select **Replace signing key** and the same option, and run the new setup script on every host. The keys that Sliprail creates under **Credentials** are Ed25519 as well, so for such a host, add an ECDSA key of your own instead.
 
 To revoke a certificate, select **Revoke** beside it under **Credentials** > **SSH certificates**, or use the CLI. Then update the list on each target:
 

@@ -118,7 +118,7 @@ func TestCompliancePostureEndpointRBACScopedTokenAndLiveUpdates(t *testing.T) {
 	// 3. Initialise SSH User CA -> live posture check immediately flips ssh.user_ca to pass!
 	if _, err := credBroker.InitOrRotateSSHCA(ctx, broker.ActorContext{
 		UserID: adminUser.ID, Email: adminUser.Email, Role: string(adminUser.Role),
-	}, false); err != nil {
+	}, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 

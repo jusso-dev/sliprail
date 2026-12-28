@@ -92,6 +92,9 @@ func TestSlowScripts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inEveryShell(t, func(t *testing.T, shell string) {
+				if strings.HasPrefix(shell, "fish") && name == "slow, twice" {
+					t.Skip("fish waits two seconds before each prompt, so this takes longer than the idle limit here")
+				}
 				out, took, log, alerts := pipeAndLog(t, shell, script)
 				t.Logf("%v log=%q alerts=%d\n%q", took.Round(100*time.Millisecond), log, alerts, out)
 				if took >= idleLimit-time.Second {

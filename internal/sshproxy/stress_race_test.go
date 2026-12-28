@@ -249,7 +249,7 @@ func TestConcurrentSSHCAIssuanceProducesUniqueContiguousSerials(t *testing.T) {
 	credBroker := broker.NewBroker(st, c, auditLog)
 
 	admin := broker.ActorContext{UserID: "u-admin", Email: "admin@acme.demo", Role: "admin", ClientIP: "127.0.0.1"}
-	if _, err := credBroker.InitOrRotateSSHCA(ctx, admin, false); err != nil {
+	if _, err := credBroker.InitOrRotateSSHCA(ctx, admin, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 

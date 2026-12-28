@@ -142,3 +142,17 @@ func TestACommandAndItsEventAreSavedTogether(t *testing.T) {
 		t.Errorf("%d commands, %+v, %v", len(commands), ses, err)
 	}
 }
+
+func TestTargetWithACredentialThatIsNotThere(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "sliprail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := NewService(st, audit.NewLogger(st, nil), false, make([]byte, 32))
+	admin := &auth.User{ID: "a", Email: "kim@acme.au", Role: auth.RoleAdmin}
+	in := TargetInput{Name: "web", Protocol: ProtocolSSH, Hostname: "10.0.0.1", Port: 22, Environment: EnvDevelopment, EAMTier: 2, CredentialID: "gone"}
+	if _, err := s.CreateTarget(context.Background(), admin, "", in); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("got %v", err)
+	}
+}

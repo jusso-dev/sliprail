@@ -2,7 +2,7 @@ package broker
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -49,7 +49,7 @@ type IssuedSSHCert struct {
 	Principal     string
 	ValidBefore   string
 	CAFingerprint string
-	privateKey    ed25519.PrivateKey
+	privateKey    crypto.Signer
 }
 
 // Wipe zeros the ephemeral Ed25519 private key in memory and detaches the signer.
@@ -57,7 +57,7 @@ func (c *IssuedSSHCert) Wipe() {
 	if c == nil {
 		return
 	}
-	vault.ZeroBytes(c.privateKey)
+	vault.WipeParsedPrivateKey(c.privateKey)
 	c.privateKey = nil
 	c.Signer = nil
 }
@@ -332,11 +332,12 @@ func (b *Broker) GetSSHCAInfo(ctx context.Context) (SSHCAPublicInfo, error) {
 	if err != nil {
 		return SSHCAPublicInfo{}, fmt.Errorf("load ssh ca info: %w", err)
 	}
+	algorithm, _, _ := strings.Cut(pubKey, " ")
 	return SSHCAPublicInfo{
 		Initialised:       true,
 		PublicKey:         pubKey,
 		Fingerprint:       fp,
-		Algorithm:         "ssh-ed25519",
+		Algorithm:         algorithm,
 		CertsIssued:       serial,
 		CreatedAt:         createdAt,
 		RotatedAt:         rotatedAt,
@@ -344,9 +345,10 @@ func (b *Broker) GetSSHCAInfo(ctx context.Context) (SSHCAPublicInfo, error) {
 	}, nil
 }
 
-// InitOrRotateSSHCA generates an Ed25519 SSH User CA private key strictly inside server memory,
+// InitOrRotateSSHCA generates an SSH User CA private key of a kind (KeyEd25519 or KeyECDSA) strictly inside server memory. Without a kind,
+// a new key is of the kind that the last one had, and the first is Ed25519. It
 // encrypts it with AES-256-GCM bound to the vault master key, zeroes raw bytes, and returns only the public CA key.
-func (b *Broker) InitOrRotateSSHCA(ctx context.Context, actor ActorContext, rotate bool) (SSHCAPublicInfo, error) {
+func (b *Broker) InitOrRotateSSHCA(ctx context.Context, actor ActorContext, rotate bool, kind string) (SSHCAPublicInfo, error) {
 	if b.cipher == nil {
 		return SSHCAPublicInfo{}, errors.New("local vault cipher is not configured")
 	}
@@ -359,11 +361,14 @@ func (b *Broker) InitOrRotateSSHCA(ctx context.Context, actor ActorContext, rota
 		return existing, nil
 	}
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if kind == "" {
+		kind = keyKind(existing.Algorithm)
+	}
+	priv, err := newSSHKey(kind)
 	if err != nil {
 		return SSHCAPublicInfo{}, fmt.Errorf("generate ssh ca keypair: %w", err)
 	}
-	defer vault.ZeroBytes(priv)
+	defer vault.WipeParsedPrivateKey(priv)
 
 	pemBlock, err := ssh.MarshalPrivateKey(priv, "sliprail-user-ca")
 	if err != nil {
@@ -373,7 +378,7 @@ func (b *Broker) InitOrRotateSSHCA(ctx context.Context, actor ActorContext, rota
 	pemBytes := pem.EncodeToMemory(pemBlock)
 	defer vault.ZeroBytes(pemBytes)
 
-	sshPub, err := ssh.NewPublicKey(pub)
+	sshPub, err := ssh.NewPublicKey(priv.Public())
 	if err != nil {
 		return SSHCAPublicInfo{}, fmt.Errorf("derive ssh ca public key: %w", err)
 	}
@@ -526,19 +531,19 @@ func (b *Broker) IssueEphemeralUserCert(
 		return nil, fmt.Errorf("parse ssh ca signer: %w", err)
 	}
 
-	// Generate a fresh ephemeral Ed25519 keypair strictly in RAM for this single SSH session.
-	ephPubRaw, ephPrivRaw, err := ed25519.GenerateKey(rand.Reader)
+	// Generate a fresh ephemeral keypair strictly in RAM for this single SSH session. A host that needs ECDSA needs it here too.
+	ephPrivRaw, err := newSSHKey(keyKind(caSigner.PublicKey().Type()))
 	if err != nil {
 		return nil, fmt.Errorf("generate ephemeral session key: %w", err)
 	}
 	ephSigner, err := ssh.NewSignerFromKey(ephPrivRaw)
 	if err != nil {
-		vault.ZeroBytes(ephPrivRaw)
+		vault.WipeParsedPrivateKey(ephPrivRaw)
 		return nil, fmt.Errorf("build ephemeral ssh signer: %w", err)
 	}
-	ephPub, err := ssh.NewPublicKey(ephPubRaw)
+	ephPub, err := ssh.NewPublicKey(ephPrivRaw.Public())
 	if err != nil {
-		vault.ZeroBytes(ephPrivRaw)
+		vault.WipeParsedPrivateKey(ephPrivRaw)
 		return nil, fmt.Errorf("derive ephemeral public key: %w", err)
 	}
 
@@ -561,13 +566,13 @@ func (b *Broker) IssueEphemeralUserCert(
 		},
 	}
 	if err := cert.SignCert(rand.Reader, caSigner); err != nil {
-		vault.ZeroBytes(ephPrivRaw)
+		vault.WipeParsedPrivateKey(ephPrivRaw)
 		return nil, fmt.Errorf("sign ephemeral user certificate: %w", err)
 	}
 
 	certSigner, err := ssh.NewCertSigner(cert, ephSigner)
 	if err != nil {
-		vault.ZeroBytes(ephPrivRaw)
+		vault.WipeParsedPrivateKey(ephPrivRaw)
 		return nil, fmt.Errorf("construct ssh cert signer: %w", err)
 	}
 
@@ -593,7 +598,7 @@ func (b *Broker) IssueEphemeralUserCert(
 				"ca_fingerprint": caFP,
 			},
 		}); err != nil {
-			vault.ZeroBytes(ephPrivRaw)
+			vault.WipeParsedPrivateKey(ephPrivRaw)
 			return nil, fmt.Errorf("the certificate could not be logged, so it was not issued: %w", err)
 		}
 	}

@@ -986,29 +986,29 @@ func (s *Server) handleRevokeSSHCACert(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, map[string]any{"revocation": rec})
 }
 
-func (s *Server) handleInitSSHCA(w http.ResponseWriter, r *http.Request) {
-	u := auth.UserFromContext(r.Context())
-	info, err := s.Broker.InitOrRotateSSHCA(r.Context(), broker.ActorContext{
-		UserID:   u.ID,
-		Email:    u.Email,
-		Role:     string(u.Role),
-		ClientIP: auth.ClientIP(r),
-	}, false)
-	if err != nil {
-		WriteError(w, http.StatusInternalServerError, err.Error())
+func (s *Server) handleInitSSHCA(w http.ResponseWriter, r *http.Request) { s.newSSHCAKey(w, r, false) }
+
+func (s *Server) handleRotateSSHCA(w http.ResponseWriter, r *http.Request) { s.newSSHCAKey(w, r, true) }
+
+func (s *Server) newSSHCAKey(w http.ResponseWriter, r *http.Request, rotate bool) {
+	var body struct {
+		KeyType string `json:"key_type"`
+	}
+	if err := DecodeOptionalJSON(r, &body); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"ssh_ca": info})
-}
-
-func (s *Server) handleRotateSSHCA(w http.ResponseWriter, r *http.Request) {
+	if body.KeyType != "" && body.KeyType != broker.KeyEd25519 && body.KeyType != broker.KeyECDSA {
+		WriteError(w, http.StatusBadRequest, "key_type must be ed25519 or ecdsa")
+		return
+	}
 	u := auth.UserFromContext(r.Context())
 	info, err := s.Broker.InitOrRotateSSHCA(r.Context(), broker.ActorContext{
 		UserID:   u.ID,
 		Email:    u.Email,
 		Role:     string(u.Role),
 		ClientIP: auth.ClientIP(r),
-	}, true)
+	}, rotate, body.KeyType)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, err.Error())
 		return

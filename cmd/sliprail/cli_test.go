@@ -786,7 +786,7 @@ func TestOperatorCLIEndToEndWorkflow(t *testing.T) {
 	if code, _, _ := execCLI("ssh-ca", "--out", caOutPath, "--session-file", audSession); code != 1 {
 		t.Fatalf("expected cli ssh-ca --out before CA init to fail cleanly with code 1, got %d", code)
 	}
-	if _, caErr := credBroker.InitOrRotateSSHCA(ctx, broker.ActorContext{UserID: admin.ID, Email: admin.Email, Role: string(admin.Role)}, false); caErr != nil {
+	if _, caErr := credBroker.InitOrRotateSSHCA(ctx, broker.ActorContext{UserID: admin.ID, Email: admin.Email, Role: string(admin.Role)}, false, ""); caErr != nil {
 		t.Fatalf("init ssh ca for cli test: %v", caErr)
 	}
 	code, out, errOut = execCLI("ssh-ca", "--out", caOutPath, "--session-file", audSession)

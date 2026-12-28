@@ -109,20 +109,24 @@ export function VaultView({ user, credentials, credentialMaxAgeDays, onRefresh }
   }, [showGenerate, showCreate, rotateTarget]);
 
   const handleInitOrRotateCA = async (rotate: boolean) => {
-    if (rotate) {
-      const confirmed = await dialog.confirm({
-        title: 'Replace the signing key?',
-        description:
-          'Hosts that trust the current key will refuse new SSH certificates until you install the new public key on each of them.',
-        confirmLabel: 'Replace key',
-        tone: 'warning',
-      });
-      if (!confirmed) return;
-    }
+    const choice = await dialog.openDialog({
+      title: rotate ? 'Replace the signing key?' : 'Turn on SSH certificates?',
+      description: rotate
+        ? 'Hosts that trust the current key will refuse new SSH certificates until you install the new public key on each of them.'
+        : 'Sliprail makes a signing key. Nothing changes on your hosts until you run the setup script on them.',
+      confirmLabel: rotate ? 'Replace key' : 'Turn on',
+      tone: rotate ? 'warning' : 'default',
+      checkbox: {
+        label: 'Some of my hosts are in FIPS mode, so use an ECDSA key. All other hosts accept it too.',
+        defaultChecked: sshCA?.algorithm?.startsWith('ecdsa-') ?? false,
+      },
+    });
+    if (!choice) return;
+    const keyType = choice.checked ? 'ecdsa' : 'ed25519';
     setCABusy(true);
     setError('');
     try {
-      const res = rotate ? await api.rotateSSHCA() : await api.initSSHCA();
+      const res = rotate ? await api.rotateSSHCA(keyType) : await api.initSSHCA(keyType);
       setSSHCA(res.ssh_ca);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update SSH certificates');

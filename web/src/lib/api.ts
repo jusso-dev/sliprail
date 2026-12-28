@@ -22,6 +22,7 @@ import type {
   PAMSession,
   RDPLaunchTicket,
   SSHBastionTicket,
+  SSHCAKeyType,
   SSHCAPublicInfo,
   IssuedKubeconfig,
   IssuedSSHCertRecord,
@@ -322,8 +323,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  initSSHCA: () => request<{ ssh_ca: SSHCAPublicInfo }>('/api/v1/ssh-ca/init', { method: 'POST' }),
-  rotateSSHCA: () => request<{ ssh_ca: SSHCAPublicInfo }>('/api/v1/ssh-ca/rotate', { method: 'POST' }),
+  initSSHCA: (keyType: SSHCAKeyType) => request<{ ssh_ca: SSHCAPublicInfo }>('/api/v1/ssh-ca/init', { method: 'POST', body: JSON.stringify({ key_type: keyType }) }),
+  rotateSSHCA: (keyType: SSHCAKeyType) => request<{ ssh_ca: SSHCAPublicInfo }>('/api/v1/ssh-ca/rotate', { method: 'POST', body: JSON.stringify({ key_type: keyType }) }),
 
   /** The newest requests. Those that wait for somebody come first. */
   listRequests: (filter: { status?: string; emergency?: boolean; q?: string; limit?: number } = {}, opts?: RefreshOptions) =>

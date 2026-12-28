@@ -935,10 +935,10 @@ func TestWebhookLiveParityWithRealBrokerAndAuthEmitters(t *testing.T) {
 	}
 
 	actor := broker.ActorContext{UserID: admin.ID, Email: admin.Email, Role: string(admin.Role), ClientIP: "10.0.0.1"}
-	if _, err := br.InitOrRotateSSHCA(ctx, actor, false); err != nil {
+	if _, err := br.InitOrRotateSSHCA(ctx, actor, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
-	if _, err := br.InitOrRotateSSHCA(ctx, actor, true); err != nil {
+	if _, err := br.InitOrRotateSSHCA(ctx, actor, true, ""); err != nil {
 		t.Fatalf("rotate ssh ca: %v", err)
 	}
 	tokMeta, _, err := authSvc.CreateAPIToken(ctx, admin, "10.0.0.1", "siem-parity", []string{"audit:read"}, 30)

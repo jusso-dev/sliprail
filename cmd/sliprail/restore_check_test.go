@@ -75,7 +75,7 @@ func TestRestoreCheckCLIFullDRDrillAndTamperDetection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create credential: %v", err)
 	}
-	if _, err := br.InitOrRotateSSHCA(ctx, actor, false); err != nil {
+	if _, err := br.InitOrRotateSSHCA(ctx, actor, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 

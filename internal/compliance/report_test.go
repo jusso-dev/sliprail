@@ -265,7 +265,7 @@ func TestComplianceEvidencePackAndHTMLRendering(t *testing.T) {
 
 	// Register a zero-static-secret Ephemeral SSH User CA target (CredentialID="") and ensure ML3 stays intact!
 	useCA := true
-	if _, err := br.InitOrRotateSSHCA(ctx, broker.ActorContext{UserID: admin.ID, Email: admin.Email, Role: "admin"}, false); err != nil {
+	if _, err := br.InitOrRotateSSHCA(ctx, broker.ActorContext{UserID: admin.ID, Email: admin.Email, Role: "admin"}, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 	if _, err := pamSvc.CreateTarget(ctx, admin, "127.0.0.1", pam.TargetInput{

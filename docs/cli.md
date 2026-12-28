@@ -136,7 +136,7 @@ A checkpoint saved somewhere an attacker cannot reach lets you detect a ledger t
 If systemd starts Sliprail, run these as the `sliprail` user with the server's settings. You can then leave out `--db`:
 
 ```sh
-sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor --strict
+sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env doctor --strict
 ```
 
 ```sh

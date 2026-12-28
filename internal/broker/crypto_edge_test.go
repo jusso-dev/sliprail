@@ -59,7 +59,7 @@ func TestLocalVaultAADSwapAttackAndMasterKeyRotationRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create credB: %v", err)
 	}
-	if _, err := br.InitOrRotateSSHCA(ctx, actor, false); err != nil {
+	if _, err := br.InitOrRotateSSHCA(ctx, actor, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 
@@ -179,7 +179,7 @@ func TestSSHCAPrincipalValidationAndMaxTTLCap(t *testing.T) {
 	b := broker.NewBroker(st, c, audit.NewLogger(st, nil))
 	actor := broker.ActorContext{UserID: "u-admin", Email: "carol@acme.au", Role: "admin", ClientIP: "127.0.0.1"}
 
-	if _, err := b.InitOrRotateSSHCA(ctx, actor, false); err != nil {
+	if _, err := b.InitOrRotateSSHCA(ctx, actor, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 
@@ -320,7 +320,7 @@ func TestConcurrentSSHCAInitIdempotentAndGenerateSSHKeyValidation(t *testing.T) 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			info, initErr := b.InitOrRotateSSHCA(ctx, actor, false)
+			info, initErr := b.InitOrRotateSSHCA(ctx, actor, false, "")
 			if initErr != nil {
 				errs <- initErr
 				return

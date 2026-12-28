@@ -132,7 +132,7 @@ func TestRotateMasterKeyPreservesCredentialAndCARotationTimestamps(t *testing.T)
 	if err != nil {
 		t.Fatalf("create cred: %v", err)
 	}
-	if _, err := brOld.InitOrRotateSSHCA(ctx, actor, false); err != nil {
+	if _, err := brOld.InitOrRotateSSHCA(ctx, actor, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 

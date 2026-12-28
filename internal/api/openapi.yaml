@@ -409,7 +409,18 @@ paths:
   /api/v1/ssh-ca/init:
     post:
       tags: [Vault & SSH CA]
-      summary: Initialise the server-side AES-256-GCM encrypted Ed25519 SSH User CA (admin)
+      summary: Initialise the server-side AES-256-GCM encrypted SSH User CA (admin)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key_type:
+                  type: string
+                  enum: [ed25519, ecdsa]
+                  description: Hosts in FIPS mode need ecdsa. The default is ed25519
       responses:
         "200":
           description: Initialised CA public info
@@ -417,6 +428,17 @@ paths:
     post:
       tags: [Vault & SSH CA]
       summary: Rotate the SSH User CA signing keypair (admin)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key_type:
+                  type: string
+                  enum: [ed25519, ecdsa]
+                  description: Hosts in FIPS mode need ecdsa. The default is the kind of the current key
       responses:
         "200":
           description: Rotated CA public info

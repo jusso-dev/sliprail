@@ -287,7 +287,7 @@ func insertTargetRow(ctx context.Context, exec sqlExecer, t Target) error {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return fmt.Errorf("target name %q already exists", t.Name)
 		}
-		return fmt.Errorf("insert target: %w", err)
+		return targetNotSaved("insert", err)
 	}
 	return nil
 }
@@ -383,7 +383,7 @@ func updateTargetRow(ctx context.Context, exec sqlExecer, updated Target) error 
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return fmt.Errorf("target name %q already exists", updated.Name)
 		}
-		return fmt.Errorf("update target: %w", err)
+		return targetNotSaved("update", err)
 	}
 	return nil
 }
@@ -1154,4 +1154,12 @@ func actorRole(u *auth.User) string {
 		return "system"
 	}
 	return string(u.Role)
+}
+
+// targetNotSaved explains the one thing that the database alone can know: that the chosen credential is not there, or not any more.
+func targetNotSaved(what string, err error) error {
+	if strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		return errors.New("the credential of this target does not exist. Choose another one")
+	}
+	return fmt.Errorf("%s target: %w", what, err)
 }

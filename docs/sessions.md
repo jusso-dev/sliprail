@@ -55,6 +55,8 @@ sliprail cli ssh --grant <request-id>
 
 Port forwarding and commands without a terminal are refused, because they cannot be recorded properly.
 
+A computer in FIPS mode cannot connect this way, because the SSH key of Sliprail itself is Ed25519. Use the terminal in the browser there.
+
 ## Copy files
 
 Operators can use `sftp` or `scp` over the native SSH port if the target allows it. It is off by default. Turn it on under **Targets**, in the target's **Advanced settings**. The target needs an SFTP server, which OpenSSH includes.

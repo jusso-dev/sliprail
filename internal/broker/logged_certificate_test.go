@@ -27,7 +27,7 @@ func TestCertificateIsNotIssuedIfItCannotBeLogged(t *testing.T) {
 	}
 	b := broker.NewBroker(st, cipher, audit.NewLogger(st, nil))
 	who := broker.ActorContext{Email: "alice@acme.au"}
-	if _, err := b.InitOrRotateSSHCA(ctx, who, false); err != nil {
+	if _, err := b.InitOrRotateSSHCA(ctx, who, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB().Exec(`CREATE TRIGGER audit_fails BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`); err != nil {

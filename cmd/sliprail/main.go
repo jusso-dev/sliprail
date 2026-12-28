@@ -125,7 +125,7 @@ Usage:
   sliprail version                          Print version information
 
 Put --env-file <path> before a command to use the settings of a server that systemd starts, for example:
-  sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor`)
+  sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env doctor`)
 }
 
 func runServe(args []string) int {

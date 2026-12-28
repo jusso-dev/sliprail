@@ -38,7 +38,7 @@ func TestDoctorHardenedProductionPassAndStrictMode(t *testing.T) {
 	auditLog := audit.NewLogger(st, hmacKey)
 	c, _ := vault.NewCipher(vaultKey)
 	br := broker.NewBroker(st, c, auditLog)
-	if _, err := br.InitOrRotateSSHCA(ctx, broker.ActorContext{Email: "carol@acme.au", Role: "admin"}, false); err != nil {
+	if _, err := br.InitOrRotateSSHCA(ctx, broker.ActorContext{Email: "carol@acme.au", Role: "admin"}, false, ""); err != nil {
 		t.Fatalf("init ssh ca: %v", err)
 	}
 	logBackup(dbPath, "a copy", hmacKey, nil)

@@ -5,7 +5,7 @@ The commands here need the settings of the server, such as the path of the datab
 **With systemd**, run each command as the `sliprail` user, and put `--env-file` before it:
 
 ```sh
-sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor
+sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env doctor
 ```
 
 **With Docker Compose**, the container already has the settings:

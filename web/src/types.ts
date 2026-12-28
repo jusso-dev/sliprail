@@ -195,6 +195,9 @@ export interface CredentialMetadata {
   approvals_ended?: number;
 }
 
+/** Hosts in FIPS mode accept only ecdsa. */
+export type SSHCAKeyType = 'ed25519' | 'ecdsa';
+
 export interface SSHCAPublicInfo {
   initialised: boolean;
   public_key?: string;

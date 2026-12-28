@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs Sliprail as docs/deployment.md says for systemd, with nginx and TLS in front. Then it uses it, and backs it up and restores it
 # as docs/operations.md says. The commands come out of the guides, so a mistake in them fails here.
+# It works on Ubuntu, Debian, and the family of Red Hat Enterprise Linux.
 # This changes the machine that it runs on, so use one that you can throw away.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,12 +25,21 @@ TLS=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Throwaway CA" -keyout "$TLS/ca.key" -out "$TLS/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=$NAME" -keyout "$TLS/key" -out "$TLS/csr" 2>/dev/null
 openssl x509 -req -days 2 -in "$TLS/csr" -CA "$TLS/ca.crt" -CAkey "$TLS/ca.key" -CAcreateserial -extfile <(echo "subjectAltName=DNS:$NAME") -out "$TLS/crt" 2>/dev/null
-sudo install -m 0644 "$TLS/ca.crt" /usr/local/share/ca-certificates/sliprail-throwaway.crt
-sudo update-ca-certificates >/dev/null
+if command -v dnf >/dev/null; then
+  SSHD=sshd
+  sudo dnf install -y -q nginx openssh-server openssh-clients jq >/dev/null
+  sudo install -m 0644 "$TLS/ca.crt" /etc/pki/ca-trust/source/anchors/sliprail-throwaway.crt
+  sudo update-ca-trust
+else
+  SSHD=ssh
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq nginx openssh-server jq >/dev/null
+  sudo install -m 0644 "$TLS/ca.crt" /usr/local/share/ca-certificates/sliprail-throwaway.crt
+  sudo update-ca-certificates >/dev/null
+fi
 sudo install -m 0644 "$TLS/crt" /etc/ssl/certs/sliprail.fullchain.pem
+sudo install -d -m 0700 /etc/ssl/private # Red Hat has no such folder
 sudo install -m 0600 "$TLS/key" /etc/ssl/private/sliprail.privkey.pem
-sudo apt-get update -qq
-sudo apt-get install -y -qq nginx openssh-server jq >/dev/null
 # The machines of GitHub come with nginx. Updating it can leave one that systemd does not know about, and that keeps the ports.
 sudo systemctl stop nginx
 sudo pkill -x nginx || true
@@ -66,7 +76,7 @@ sudo useradd --create-home --shell /bin/bash ops
 ssh-keygen -q -t ed25519 -N '' -f "$TLS/ops"
 sudo install -d -o ops -g ops -m 0700 /home/ops/.ssh
 sudo install -o ops -g ops -m 0600 "$TLS/ops.pub" /home/ops/.ssh/authorized_keys
-sudo systemctl start ssh
+sudo systemctl start $SSHD
 CREDENTIAL=$(api POST credentials "$(jq -n --rawfile k "$TLS/ops" '{name: "ops key", provider: "local", kind: "ssh_private_key", username: "ops", private_key: $k}')" | jq -r .credential.id)
 HOST_KEY=$(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
 api POST targets "$(jq -n --arg c "$CREDENTIAL" --arg h "$HOST_KEY" '{name: "syd-app-01", protocol: "ssh", environment: "production", hostname: "127.0.0.1", port: 22,
@@ -99,9 +109,9 @@ guide docs/operations.md "**With systemd**, this backs up" 1
 systemctl list-timers --no-pager sliprail-backup.timer
 sudo journalctl -u sliprail-backup --no-pager | tail -5
 sudo ls -la /var/backups/sliprail /var/backups/sliprail/recordings
-sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env doctor | grep -E 'PASS.*backup\.recent'
+sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env doctor | grep -E 'PASS.*backup\.recent'
 COPY=$(sudo find /var/backups/sliprail -name 'sliprail-*Z.db' | sort | tail -1)
-sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env restore-check --db "$COPY" --recordings-dir /var/backups/sliprail/recordings --require-vault-key
+sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env restore-check --db "$COPY" --recordings-dir /var/backups/sliprail/recordings --require-vault-key
 api POST credentials '{"name": "added after the backup", "provider": "local", "kind": "ssh_password", "username": "x", "password": "not-in-the-backup"}' >/dev/null
 guide docs/operations.md "### Restore" 1
 ready
@@ -114,7 +124,7 @@ as adam transcript --session "$SESSION" --out "$TLS/transcript"
 grep -q sum-42 "$TLS/transcript" # so the recording can still be opened
 
 say "Upgrade, change the vault key, and delete old recordings"
-on_server() { sudo -u sliprail sliprail --env-file /etc/sliprail/sliprail.env "$@"; }
+on_server() { sudo -u sliprail /usr/local/bin/sliprail --env-file /etc/sliprail/sliprail.env "$@"; }
 still_works() { # the credential and the earlier recording can still be opened, and a new session is recorded
   printf 'echo sum-$((40+3))\nexit\n' | as olga ssh --grant "$REQUEST" | grep -q sum-43
   as adam transcript --session "$SESSION" --out "$TLS/again"

@@ -446,7 +446,7 @@ func (g *Gateway) probeTargetConnection(ctx context.Context, user *auth.User, ta
 		if errors.Is(hsErr, errHostKeyMismatch) {
 			res.Summary = "The host key is not the one that was saved"
 		} else {
-			res.Summary = "The host answers, but it did not accept the credential"
+			res.Summary = g.whyNotAccepted(testCtx, hsErr, target)
 		}
 		return res
 	}
@@ -457,6 +457,22 @@ func (g *Gateway) probeTargetConnection(ctx context.Context, user *auth.User, ta
 	res.OK = true
 	res.Summary = fmt.Sprintf("Sliprail can sign in (%d ms)", res.LatencyMS)
 	return res
+}
+
+// whyNotAccepted says why a host that answers did not let Sliprail in.
+func (g *Gateway) whyNotAccepted(ctx context.Context, err error, target pam.Target) string {
+	switch text := err.Error(); {
+	case strings.Contains(text, "no common algorithm"):
+		return "The host answers, but its SSH settings and those of Sliprail have nothing in common"
+	case !strings.Contains(text, "unable to authenticate"):
+		return "The host answers, but the SSH connection failed"
+	case target.UseSSHCA:
+		if ca, caErr := g.broker.GetSSHCAInfo(ctx); caErr == nil && ca.Algorithm == ssh.KeyAlgoED25519 {
+			return "The host did not accept the certificate. Run the setup script on it, and check that the user name exists there. If it is in FIPS mode, Sliprail needs an ECDSA signing key: see Hosts in FIPS mode in the deployment guide"
+		}
+		return "The host did not accept the certificate. Run the setup script on it, and check that the user name exists there"
+	}
+	return "The host answers, but it did not accept the credential"
 }
 
 func (g *Gateway) auditConnectionTest(ctx context.Context, user *auth.User, target pam.Target, clientIP string, res ConnectionTestResult) {
